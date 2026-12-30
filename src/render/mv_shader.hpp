@@ -57,7 +57,9 @@ void CS_MotionVectors(uint3 id : SV_DispatchThreadID)
         // far better guess than where the stump of the vector ends.
         const float3 Wy  = cut ? W : unproject(InvVPprevGame, p - dpx, v.z);
         motion = float4(W - Wy, 1.0);
-        Wz = Wy;
+        // This eye's last render is two back. What happened between those two is
+        // looked up below; not found, the surface kept its speed.
+        Wz = Mode == 1 ? Wy - motion.xyz : Wy;
         if (Mode == 1 && HaveY != 0) {
             const float3 q = to_px(VPy, Wy);
             if (q.x >= 0.0 && q.y >= 0.0 && q.x < Size.x && q.y < Size.y) {
