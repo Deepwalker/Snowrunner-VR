@@ -60,6 +60,7 @@ add_library(dxgi_proxy SHARED
     src/hooks/tree_shader.cpp
     src/hooks/camera_fov.cpp
     src/hooks/foliage_fade.cpp
+    src/hooks/lens_effects.cpp
     src/hooks/marker_camera.cpp
     src/hooks/menu_hook.cpp
     src/render/capture.cpp
