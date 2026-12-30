@@ -61,6 +61,7 @@ add_library(dxgi_proxy SHARED
     src/hooks/camera_fov.cpp
     src/hooks/marker_camera.cpp
     src/hooks/menu_hook.cpp
+    src/render/capture.cpp
     src/render/dibr.cpp
     src/render/reproject.cpp
     src/render/mirror_mask.cpp

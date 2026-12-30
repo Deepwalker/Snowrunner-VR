@@ -1,3 +1,4 @@
+#include "render/capture.hpp"
 #include "render/frame_jitter.hpp"
 #include "hooks/ground_shader.h"
 #include "hooks/swapchain_hook.h"
@@ -224,6 +225,7 @@ HRESULT STDMETHODCALLTYPE Detour_Present(IDXGISwapChain* sc, UINT sync, UINT fla
     // earlier in this same Present) must never see the desktop overlay.
     hooks::install_menu_hook(sc);
     hooks::menu_hook_update();
+    capture::on_present();
     {
         Microsoft::WRL::ComPtr<ID3D11Device> gd;
         Microsoft::WRL::ComPtr<ID3D11DeviceContext> gc;

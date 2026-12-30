@@ -1,3 +1,4 @@
+#include "render/capture.hpp"
 #include "render/frame_jitter.hpp"
 #include "render/dlss.hpp"
 #include "render/d3d11_state.hpp"
@@ -1438,6 +1439,7 @@ static ID3D11Texture2D* upscale(ID3D11DeviceContext* ctx, ID3D11Texture2D* backb
     // Inside Present's own bracket, so it goes back to that rather than off.
     const bool wasSelf = hooks::set_self_render(true);
     bool created = false;
+    float evalMs = 0.0f;
     bool ok = ensure_eye(ctx, meth, p.eye, p.w, p.h, p.outW, p.outH, pqMode, false, &created);
     if (ok) {
         ctx->CopyResource(g.upIn.Get(), backbuffer);
@@ -1484,9 +1486,21 @@ static ID3D11Texture2D* upscale(ID3D11DeviceContext* ctx, ID3D11Texture2D* backb
             e.nearZ   = p.nearZ;
             e.farZ    = p.farZ;
             e.vfovRad = p.vfov;
-            e.frameMs = eye_frame_ms(p.eye);
+            e.frameMs = evalMs = eye_frame_ms(p.eye);
             ok = fsr::evaluate(ctx, e);
             if (!ok) set_status("FSR upscaling failed: %s", fsr::why());
+        }
+        if (ok) {
+            capture::Frame c;
+            c.in = g.upIn.Get(); c.motion = g.mv.Get(); c.depth = g.depth[p.x.slot].Get();
+            c.out = g.upOut.Get();
+            c.eye = p.eye; c.w = p.w; c.h = p.h; c.ow = p.outW; c.oh = p.outH;
+            c.jx = p.jx; c.jy = p.jy; c.nearZ = p.nearZ; c.farZ = p.farZ; c.vfov = p.vfov;
+            c.frameMs = evalMs;   // eye_frame_ms() counts from the last time it was asked
+            c.reset = p.vecMode == 2 || created;
+            c.vecMode = p.vecMode;
+            c.vpJ = p.x.vpJ.m; c.vpU = p.x.vpU.m; c.cam = p.x.cam;
+            capture::frame(ctx, c);
         }
         // Not for ever: the frames it should have upscaled are unblended.
         if (!ok && ++g.upFailRun >= 10) g.upBroken = true;
