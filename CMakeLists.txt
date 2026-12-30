@@ -72,6 +72,7 @@ add_library(dxgi_proxy SHARED
     src/render/frame_dump.cpp
     src/render/dlss.cpp
     src/render/fsr.cpp
+    src/render/fsr4_proton.cpp
     src/render/motion_field.cpp
     src/render/motion_overlay.cpp
     src/render/frame_jitter.cpp

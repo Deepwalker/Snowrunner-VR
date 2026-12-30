@@ -1,4 +1,5 @@
 #include "render/fsr.hpp"
+#include "render/fsr4_proton.hpp"
 #include "common/log.h"
 
 #include <windows.h>
@@ -403,6 +404,7 @@ bool ensure(ID3D11Device* dev)
         return false;
     }
 
+    fsr4proton::enable(g.dev12.Get());
     find_versions();
     if (!g.id3 && !g.id4) {
         set_why("the upscaler DLL offers no FSR 3 or 4 on this GPU");
