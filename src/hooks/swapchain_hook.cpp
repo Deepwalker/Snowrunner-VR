@@ -1,4 +1,5 @@
 #include "render/frame_jitter.hpp"
+#include "hooks/ground_shader.h"
 #include "hooks/swapchain_hook.h"
 #include "hooks/cbuffer_hook.h"
 #include "hooks/viewbuild_hook.h"
@@ -223,6 +224,14 @@ HRESULT STDMETHODCALLTYPE Detour_Present(IDXGISwapChain* sc, UINT sync, UINT fla
     // earlier in this same Present) must never see the desktop overlay.
     hooks::install_menu_hook(sc);
     hooks::menu_hook_update();
+    {
+        Microsoft::WRL::ComPtr<ID3D11Device> gd;
+        Microsoft::WRL::ComPtr<ID3D11DeviceContext> gc;
+        if (SUCCEEDED(sc->GetDevice(__uuidof(ID3D11Device), (void**)&gd))) {
+            gd->GetImmediateContext(&gc);
+            hooks::ground_on_present(gc.Get());
+        }
+    }
     xr::mirror_on_present(sc);
     dlss::on_present();
     framejitter::on_present();
@@ -426,6 +435,7 @@ HRESULT STDMETHODCALLTYPE Detour_CreateSwapChain(
         // others: every pixel shader the game creates BEFORE this attaches has
         // no recorded bytecode hash, so it can be culled for a session but
         // never saved to the config file.
+        hooks::install_texture_detail(*out);   // first: the ground's shaders lean on it
         hooks::install_shader_cull(*out);
         hooks::install_depth_probe(*out);
     }
@@ -457,6 +467,7 @@ HRESULT STDMETHODCALLTYPE Detour_CreateSCForHwnd(
         // See the matching comment in Detour_CreateSwapChain.
         hooks::install_cbuffer_hook(*ppsc);
         hooks::install_ui_hook(*ppsc);
+        hooks::install_texture_detail(*ppsc);
         hooks::install_shader_cull(*ppsc);   // see Detour_CreateSwapChain
         hooks::install_depth_probe(*ppsc);
     }

@@ -32,4 +32,10 @@ void texture_detail_on_present();
 float texture_detail();
 void  set_texture_detail(float amount);
 
+// The ground (ground_shader.h) does not take part in it: finer mips only make it
+// noisier. Its colour and relief have a bias of their own, 0 as the game has it;
+// below -9 leaves one as it was. Not saved.
+bool ground_samplers_ready();
+void set_ground_bias(float colour, float relief);
+
 } // namespace hooks

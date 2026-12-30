@@ -1,4 +1,5 @@
 #include "hooks/texture_detail.h"
+#include "hooks/ground_shader.h"
 #include "render/dlss.hpp"
 #include "xr/xr_mirror.h"
 #include "common/log.h"
@@ -46,6 +47,9 @@ struct Table {
     Slot     slot[kSlots];
 };
 std::atomic<Table*> g_table{nullptr};   // null = pass everything through
+// The same for the ground's own two slots (ground_shader.h). Null = as the game has it.
+std::atomic<Table*> g_groundColour{nullptr}, g_groundRelief{nullptr};
+std::atomic<float>  g_groundColourBias{0.0f}, g_groundReliefBias{0.0f};
 constexpr int kMaxTables = 64;
 Table* g_tables[kMaxTables] = {};
 int    g_tableCount = 0;
@@ -137,14 +141,39 @@ void STDMETHODCALLTYPE Detour_PSSetSamplers(ID3D11DeviceContext* ctx, UINT first
                                             ID3D11SamplerState* const* samplers)
 {
     const PFN_PSSetSamplers fn = Imm ? real_imm : real_def;
-    Table* t = g_table.load(std::memory_order_acquire);
-    if (!t || !samplers || !count || count > D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT) {
+    if (!samplers || !count || first + count > D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT) {
         fn(ctx, first, count, samplers);
         return;
     }
+    Table* t = g_table.load(std::memory_order_acquire);
     ID3D11SamplerState* mine[D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT];
-    for (UINT i = 0; i < count; ++i) mine[i] = samplers[i] ? instead_of(t, samplers[i]) : nullptr;
+    // The ground's two slots follow the game's s10. Nothing in the game binds them,
+    // so in a range that reaches over them they are ours to fill -- unless they come
+    // filled, which is the mod's own state backup putting everything back: then they
+    // go through as they are, not sharpened like the rest.
+    for (UINT i = 0; i < count; ++i) {
+        const bool ground = first + i == kGroundColour || first + i == kGroundRelief;
+        mine[i] = t && samplers[i] && !ground ? instead_of(t, samplers[i]) : samplers[i];
+    }
+
+    const auto has = [&](UINT slot) { return slot >= first && slot < first + count; };
+    ID3D11SamplerState* shared = has(kGroundShared) ? samplers[kGroundShared - first] : nullptr;
+    ID3D11SamplerState* two[2] = {};
+    if (shared) {
+        Table* c = g_groundColour.load(std::memory_order_acquire);
+        Table* r = g_groundRelief.load(std::memory_order_acquire);
+        two[0] = c ? instead_of(c, shared) : shared;
+        two[1] = r ? instead_of(r, shared) : shared;
+    } else if ((has(kGroundColour) && !samplers[kGroundColour - first]) ||
+               (has(kGroundRelief) && !samplers[kGroundRelief - first])) {
+        ctx->PSGetSamplers(kGroundColour, 2, two);
+        for (ID3D11SamplerState* s : two) if (s) s->Release();   // the context still holds them
+    }
+    for (UINT i = 0; i < 2; ++i)
+        if (two[i] && has(kGroundColour + i) && !samplers[kGroundColour + i - first])
+            mine[kGroundColour + i - first] = two[i];
     fn(ctx, first, count, mine);
+    if (shared && !has(kGroundColour) && !has(kGroundRelief)) fn(ctx, kGroundColour, 2, two);
 }
 
 Table* table_for(int milli)
@@ -184,14 +213,34 @@ bool install_texture_detail(IDXGISwapChain* swapchain)
     if (ok && tDef && tDef != tImm)
         ok = hook(tDef, reinterpret_cast<void*>(&Detour_PSSetSamplers<false>),
                   reinterpret_cast<void**>(&real_def));
+    if (ok && (!tDef || tDef == tImm)) real_def = real_imm;
     VRLOG("texture detail: PSSetSamplers hook %s", ok ? "ok" : "FAILED -- textures as the game has them");
     if (!ok) real_imm = nullptr;
     return ok;
 }
 
+bool ground_samplers_ready() { return real_imm && real_def; }
+
+void set_ground_bias(float colour, float relief)
+{
+    if (colour > -9.0f) g_groundColourBias.store((std::min)(3.0f, (std::max)(-3.0f, colour)));
+    if (relief > -9.0f) g_groundReliefBias.store((std::min)(3.0f, (std::max)(-3.0f, relief)));
+}
+
 void texture_detail_on_present()
 {
     if (!real_imm) return;
+    {
+        static int s_c = 0, s_r = 0;
+        const int c = (int)std::lround(g_groundColourBias.load() * 20.0f) * 50;
+        const int r = (int)std::lround(g_groundReliefBias.load() * 20.0f) * 50;
+        if (c != s_c || r != s_r) {
+            s_c = c; s_r = r;
+            g_groundColour.store(c ? table_for(c) : nullptr, std::memory_order_release);
+            g_groundRelief.store(r ? table_for(r) : nullptr, std::memory_order_release);
+            VRLOG("texture detail: the ground's own mip bias: colour %.2f, relief %.2f", c / 1000.0f, r / 1000.0f);
+        }
+    }
     float bias = 0.0f;
     uint32_t rw = 0, rh = 0, ow = 0, oh = 0;
     if (dlss::mode() != dlss::kOff && xr::xr_session_running() && xr::render_canvas_wh(rw, rh)) {

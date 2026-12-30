@@ -1,5 +1,6 @@
 #include "render/velocity_pass.hpp"
 #include "hooks/ui_hook.h"
+#include "hooks/ground_shader.h"
 #include "hooks/cbuffer_hook.h"
 #include "hooks/shader_cull.h"
 #include "render/mirror_mask.hpp"
@@ -470,6 +471,7 @@ void STDMETHODCALLTYPE Detour_DrawIndexed(ID3D11DeviceContext* ctx, UINT ic, UIN
     mark_if_mirror(ctx, call);
     mark_if_rigid(ctx, call);
     velocitypass::before_draw(ctx);
+    ground_before_draw(ctx);
     call();
 }
 void STDMETHODCALLTYPE Detour_Draw(ID3D11DeviceContext* ctx, UINT vc, UINT sv)
@@ -497,6 +499,7 @@ void STDMETHODCALLTYPE Detour_Draw(ID3D11DeviceContext* ctx, UINT vc, UINT sv)
     mark_if_mirror(ctx, call);
     mark_if_rigid(ctx, call);
     velocitypass::before_draw(ctx);
+    ground_before_draw(ctx);
     call();
 }
 void STDMETHODCALLTYPE Detour_DrawIndexedInstanced(ID3D11DeviceContext* ctx, UINT ipi, UINT ic, UINT sil, INT bvl, UINT sii)
@@ -514,6 +517,7 @@ void STDMETHODCALLTYPE Detour_DrawIndexedInstanced(ID3D11DeviceContext* ctx, UIN
     mark_if_mirror(ctx, call);
     mark_if_rigid(ctx, call);
     velocitypass::before_draw(ctx);
+    ground_before_draw(ctx);
     call();
 }
 void STDMETHODCALLTYPE Detour_DrawInstanced(ID3D11DeviceContext* ctx, UINT vpi, UINT ic, UINT sv, UINT siv)
@@ -531,6 +535,7 @@ void STDMETHODCALLTYPE Detour_DrawInstanced(ID3D11DeviceContext* ctx, UINT vpi, 
     mark_if_mirror(ctx, call);
     mark_if_rigid(ctx, call);
     velocitypass::before_draw(ctx);
+    ground_before_draw(ctx);
     call();
 }
 

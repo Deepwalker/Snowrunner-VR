@@ -1,4 +1,6 @@
 #include "hooks/shader_cull.h"
+#include "hooks/ground_shader.h"
+#include "hooks/texture_detail.h"
 #include "common/log.h"
 #include "common/config.h"
 #include "hooks/camera_hook.h"      // the DRIVE_CAMERA garage/gameplay field
@@ -11,6 +13,7 @@
 #include <atomic>
 #include <cstdio>
 #include <string>
+#include <vector>
 
 #include <MinHook.h>
 
@@ -575,7 +578,20 @@ HRESULT STDMETHODCALLTYPE Detour_CreatePixelShader(
     ID3D11Device* dev, const void* bytecode, SIZE_T len,
     ID3D11ClassLinkage* linkage, ID3D11PixelShader** out)
 {
-    const HRESULT hr = real_CreatePixelShader(dev, bytecode, len, linkage, out);
+    // The ground's shaders, given samplers of their own. Everything below goes by the
+    // game's bytecode, so the hash stays the one the config knows.
+    HRESULT hr = E_FAIL;
+    std::vector<uint8_t> own;
+    if (out && !t_selfRender && ground_samplers_ready() && ground_patch(bytecode, len, own)) {
+        hr = real_CreatePixelShader(dev, own.data(), own.size(), linkage, out);
+        const bool ok = SUCCEEDED(hr) && *out;
+        if (ok) ground_mark(*out);
+        static std::atomic<int> s_n{0};
+        const int n = s_n.fetch_add(1) + 1;
+        if (!ok || n == 1 || n == 100 || n == 1000)
+            VRLOG("ground: shader %d %s", n, ok ? "has its own samplers" : "REFUSED -- the game's own is used");
+    }
+    if (FAILED(hr)) hr = real_CreatePixelShader(dev, bytecode, len, linkage, out);
     if (SUCCEEDED(hr) && out && *out) {
         if (Slot* s = claim_slot((void*)*out)) {
             // A NEW SHADER, WHATEVER THE TABLE SAYS. An address already in it
