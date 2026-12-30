@@ -9,6 +9,7 @@
 #include "hooks/ui_hook.h"
 #include "hooks/shader_cull.h"
 #include "hooks/texture_detail.h"
+#include "hooks/ground_shader.h"
 #include "hooks/resolution_hook.h"
 #include "render/dlss.hpp"
 #include "hooks/pattern_scan.h"
@@ -330,6 +331,8 @@ constexpr int   kDefaultDlssPreset   = 0;  // dlss::kPresetDefault
 constexpr float kDefaultSharpness    = 0.30f;
 // Off: see hooks/texture_detail.h.
 constexpr float kDefaultTextureDetail = 0.0f;
+// Off: see hooks/ground_volume.h.
+constexpr float kDefaultGroundVolume = 0.0f;
 constexpr bool  kDefaultWarpEnabled = true;
 // Stale-eye warp source: the top of the ladder, the game's own motion vectors.
 // A frame without any (TAA off) runs the 6-DoF warp, so this is safe on every
@@ -418,6 +421,7 @@ struct Settings {
     int      dlssPreset         = kDefaultDlssPreset;
     float    sharpness          = kDefaultSharpness;
     float    textureDetail      = kDefaultTextureDetail;
+    float    groundVolume       = kDefaultGroundVolume;
     bool     warpEnabled        = kDefaultWarpEnabled;
     int      warpType           = kDefaultWarpType;
     float    debugEyeCantDeg    = kDefaultDebugEyeCantDeg;
@@ -560,6 +564,9 @@ std::string format_file(const Settings& s)
         "# textures are sampled sharper to suit the upscaled image: 0 = as the\n"
         "# game has them, 1 = all the way. Lower it if fine patterns shimmer.\n"
         "TextureDetail=%.2f\n"
+        "# GroundVolume: 0.00 - 1.00. Stones, clods and ruts near the truck stand out\n"
+        "# of the ground instead of being painted on it. 0 = flat, as the game has it.\n"
+        "GroundVolume=%.2f\n"
         "# DIBRShift: true, false. Reproject the rendered eye into the other one\n"
         "# using scene depth, instead of leaving that eye to the stale-eye warp\n"
         "# alone. The two compose: the shift lands where it has depth and a\n"
@@ -834,6 +841,7 @@ std::string format_file(const Settings& s)
         dlss::preset_key(s.dlssPreset),
         s.sharpness,
         s.textureDetail,
+        s.groundVolume,
         s.dibrShift ? "true" : "false",
         s.horizonLock ? "true" : "false", s.hideHud ? "true" : "false",
         vk_name(s.menuVk).c_str(), gamepad_combo_name(s.menuCombo).c_str(),
@@ -1008,6 +1016,12 @@ void init()
         float f;
         if (parse_float(v, f) && f >= 0.0f && f <= 1.0f) s.textureDetail = f;
         else note_invalid("TextureDetail", v);
+    } else anyMissing = true;
+
+    if (kv_find(kv, "GroundVolume", v)) {
+        float f;
+        if (parse_float(v, f) && f >= 0.0f && f <= 1.0f) s.groundVolume = f;
+        else note_invalid("GroundVolume", v);
     } else anyMissing = true;
 
     if (kv_find(kv, "DIBRShift", v)) {
@@ -1308,6 +1322,7 @@ void init()
     dlss::set_preset(s.dlssPreset);
     dlss::set_sharpness(s.sharpness);
     hooks::set_texture_detail(s.textureDetail);
+    hooks::set_ground_volume(s.groundVolume);
     xr::set_dibr_shift_enabled(s.dibrShift);
     hooks::set_horizon_lock_enabled(s.horizonLock);
     hooks::set_hide_hud_enabled(s.hideHud);
@@ -1402,6 +1417,7 @@ void save()
     s.dlssPreset      = dlss::preset();
     s.sharpness       = dlss::sharpness();
     s.textureDetail   = hooks::texture_detail();
+    s.groundVolume    = hooks::ground_volume();
     s.dibrShift       = xr::dibr_shift_enabled();
     s.horizonLock     = hooks::horizon_lock_enabled();
     s.hideHud         = hooks::hide_hud_enabled();

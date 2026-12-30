@@ -55,6 +55,7 @@ add_library(dxgi_proxy SHARED
     src/hooks/shader_cull.cpp
     src/hooks/texture_detail.cpp
     src/hooks/ground_shader.cpp
+    src/hooks/ground_volume.cpp
     src/hooks/camera_fov.cpp
     src/hooks/marker_camera.cpp
     src/hooks/menu_hook.cpp

@@ -1,9 +1,11 @@
 #include "hooks/ground_shader.h"
+#include "hooks/ground_volume.h"
 #include "common/log.h"
 
 #include <windows.h>
 #include <d3d11.h>
 #include <wrl/client.h>
+#include <algorithm>
 #include <atomic>
 #include <cstdio>
 #include <cstring>
@@ -58,6 +60,23 @@ void md5_block(uint32_t st[4], const uint8_t* b)
 // {1C0D7A5E-...}: on every shader rewritten here.
 constexpr GUID kGround = {0x1c0d7a5e, 0x82b1, 0x4f66, {0xa3, 0x5d, 0x19, 0xe4, 0x70, 0x2b, 0xc8, 0x0f}};
 
+std::atomic<float> g_amount{0.0f};     // config is authoritative
+std::atomic<float> g_height{0.16f}, g_far{25.0f}, g_cavity{0.5f}, g_lod{0.0f}, g_steps{16.0f};
+ID3D11Buffer* g_volCb = nullptr;       // b13; made once, kept
+
+GroundVolumeCb volume_now()
+{
+    GroundVolumeCb c;
+    const float a = g_amount.load(), reach = g_far.load();
+    c.height = g_height.load() * a;
+    c.farEnd = reach;
+    c.fadeInv = 1.0f / (std::max)(1.0f, reach * 0.4f);
+    c.cavity = g_cavity.load() * (std::min)(1.0f, a);
+    c.step = 1.0f / g_steps.load();
+    c.lod = 11.0f + g_lod.load();
+    return c;
+}
+
 std::atomic<bool> g_ask{false};
 ComPtr<ID3D11Buffer> g_cb;            // written by the draw that answers, read on Present
 std::atomic<int>  g_cbAge{-1};        // Presents since the copy was recorded
@@ -88,8 +107,9 @@ void dxbc_checksum(const uint8_t* dxbc, size_t len, uint32_t st[4])
     md5_block(st, b);
 }
 
-bool ground_patch(const void* bytecode, size_t len, std::vector<uint8_t>& out)
+bool ground_patch(const void* bytecode, size_t len, std::vector<uint8_t>& out, bool* volume)
 {
+    if (volume) *volume = false;
     const uint8_t* b = static_cast<const uint8_t*>(bytecode);
     if (!b || len < 64 || memcmp(b, "DXBC", 4) || rd(b + 24) != len) return false;
     const uint32_t chunks = rd(b + 28);
@@ -146,8 +166,10 @@ bool ground_patch(const void* bytecode, size_t len, std::vector<uint8_t>& out)
     const uint32_t extra[6] = {w[dcl], w[dcl + 1], kGroundColour, w[dcl], w[dcl + 1], kGroundRelief};
     w.insert(w.begin() + (ptrdiff_t)dcl + 3, extra, extra + 6);
     w[1] = n + 6;
+    const bool deep = ground_add_volume(w, ground_layout(b, len));
+    if (volume) *volume = deep;
 
-    const size_t head = code + 8, after = head + bytes, grow = sizeof(extra);
+    const size_t head = code + 8, after = head + bytes, grow = 4 * (w.size() - n);
     out.resize(len + grow);
     memcpy(out.data(), b, head);
     memcpy(out.data() + head, w.data(), 4 * w.size());
@@ -222,8 +244,46 @@ void ground_before_draw(ID3D11DeviceContext* ctx)
     g_cbAge.store(0);
 }
 
+float ground_volume() { return g_amount.load(); }
+void  set_ground_volume(float a) { g_amount.store((std::max)(0.0f, (std::min)(1.0f, a))); }
+
+void ground_volume_tune(const char* what, float v)
+{
+    if (!strcmp(what, "height")) g_height.store((std::max)(0.0f, (std::min)(0.5f, v)));
+    if (!strcmp(what, "far"))    g_far.store((std::max)(2.0f, (std::min)(200.0f, v)));
+    if (!strcmp(what, "cavity")) g_cavity.store((std::max)(0.0f, (std::min)(2.0f, v)));
+    if (!strcmp(what, "lod"))    g_lod.store((std::max)(-4.0f, (std::min)(4.0f, v)));
+    if (!strcmp(what, "steps"))  g_steps.store((std::max)(2.0f, (std::min)(64.0f, v)));
+}
+
+void ground_volume_start(ID3D11Device* dev)
+{
+    if (g_volCb || !dev) return;
+    const GroundVolumeCb c = volume_now();
+    const D3D11_SUBRESOURCE_DATA init{&c, 0, 0};
+    const D3D11_BUFFER_DESC d{sizeof(c), D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER, 0, 0, 0};
+    if (FAILED(dev->CreateBuffer(&d, &init, &g_volCb))) g_volCb = nullptr;
+    VRLOG("ground: volume %s", g_volCb ? "ready" : "constant buffer FAILED -- the ground stays flat");
+}
+
+void ground_bind(ID3D11DeviceContext* ctx)
+{
+    if (g_volCb) ctx->PSSetConstantBuffers(13, 1, &g_volCb);
+}
+
 void ground_on_present(ID3D11DeviceContext* imm)
 {
+    if (imm && g_volCb) {
+        static GroundVolumeCb s_c;
+        static bool s_first = true;
+        const GroundVolumeCb c = volume_now();
+        if (s_first || memcmp(&c, &s_c, sizeof(c))) {
+            s_first = false;
+            s_c = c;
+            imm->UpdateSubresource(g_volCb, 0, nullptr, &c, 0, 0);
+            VRLOG("ground: volume %.0f%%: %.3f m high, to %.0f m, hollows %.2f", g_amount.load() * 100.0f, c.height, c.farEnd, c.cavity);
+        }
+    }
     const int age = g_cbAge.load();
     if (age < 0) return;
     if (age < 8) { g_cbAge.store(age + 1); return; }

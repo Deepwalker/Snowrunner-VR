@@ -582,14 +582,15 @@ HRESULT STDMETHODCALLTYPE Detour_CreatePixelShader(
     // game's bytecode, so the hash stays the one the config knows.
     HRESULT hr = E_FAIL;
     std::vector<uint8_t> own;
-    if (out && !t_selfRender && ground_samplers_ready() && ground_patch(bytecode, len, own)) {
+    bool deep = false;
+    if (out && !t_selfRender && ground_samplers_ready() && ground_patch(bytecode, len, own, &deep)) {
         hr = real_CreatePixelShader(dev, own.data(), own.size(), linkage, out);
         const bool ok = SUCCEEDED(hr) && *out;
         if (ok) ground_mark(*out);
-        static std::atomic<int> s_n{0};
-        const int n = s_n.fetch_add(1) + 1;
-        if (!ok || n == 1 || n == 100 || n == 1000)
-            VRLOG("ground: shader %d %s", n, ok ? "has its own samplers" : "REFUSED -- the game's own is used");
+        static std::atomic<int> s_n{0}, s_deep{0};
+        const int n = s_n.fetch_add(1) + 1, v = s_deep.fetch_add(deep ? 1 : 0) + (deep ? 1 : 0);
+        if (!ok || n == 1 || n == 100 || n == 1000 || (deep && v == 1))
+            VRLOG("ground: shader %d %s; %d with volume", n, ok ? "has its own samplers" : "REFUSED -- the game's own is used", v);
     }
     if (FAILED(hr)) hr = real_CreatePixelShader(dev, bytecode, len, linkage, out);
     if (SUCCEEDED(hr) && out && *out) {

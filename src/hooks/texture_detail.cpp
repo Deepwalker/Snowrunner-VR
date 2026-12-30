@@ -173,6 +173,7 @@ void STDMETHODCALLTYPE Detour_PSSetSamplers(ID3D11DeviceContext* ctx, UINT first
         if (two[i] && has(kGroundColour + i) && !samplers[kGroundColour + i - first])
             mine[kGroundColour + i - first] = two[i];
     fn(ctx, first, count, mine);
+    if (shared) ground_bind(ctx);
     if (shared && !has(kGroundColour) && !has(kGroundRelief)) fn(ctx, kGroundColour, 2, two);
 }
 
@@ -202,6 +203,7 @@ bool install_texture_detail(IDXGISwapChain* swapchain)
     }
     dev->GetImmediateContext(&imm);
     dev->CreateDeferredContext(0, &def);
+    ground_volume_start(dev.Get());
     auto hook = [](void* target, void* detour, void** orig) {
         return MH_CreateHook(target, detour, orig) == MH_OK && MH_EnableHook(target) == MH_OK;
     };

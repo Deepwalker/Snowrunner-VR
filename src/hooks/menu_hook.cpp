@@ -5,6 +5,7 @@
 #include "hooks/ui_hook.h"
 #include "hooks/shader_cull.h"
 #include "hooks/texture_detail.h"
+#include "hooks/ground_shader.h"
 #include "hooks/depth_probe.h"
 #include "hooks/cbuffer_hook.h"
 #include "hooks/marker_camera.h"
@@ -1179,6 +1180,20 @@ void draw_upscaling_tab()
                 "Samples the game's textures sharper to suit the upscaled image.\n"
                 "0%% leaves them as the game has them. Lower it if fine\n"
                 "patterns shimmer.");
+    }
+
+    // The terrain's relief (hooks/ground_volume.h). Live, with or without an upscaler.
+    {
+        float volPct = hooks::ground_volume() * 100.0f;
+        ImGui::SetNextItemWidth(ui_px(230.0f));
+        if (ImGui::SliderFloat("Ground volume", &volPct, 0.0f, 100.0f, "%.0f%%")) {
+            hooks::set_ground_volume(volPct / 100.0f);
+            vrcfg::save();
+        }
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip(
+                "Stones, clods and ruts near the truck stand out of the ground\n"
+                "instead of being painted on it. 0%% is the game's flat ground.");
     }
 
     if (meth == dlss::kMethodDlss) {
