@@ -16,6 +16,7 @@ bool has_name(const uint8_t* p, size_t n, const char* s)   // the whole name, it
 }
 
 constexpr uint32_t kDirt = 3, kHaze = 9;   // g_txCameraBokeh, g_txVigneteFlare: t3 and t9 in all 256
+constexpr uint32_t kScalar = 0x4001, kVignette = 0x4019999A, kOne = 0x3F800000;   // l(2.4), l(1.0)
 
 } // namespace
 
@@ -42,7 +43,7 @@ bool lens_patch(const void* bytecode, size_t len, std::vector<uint8_t>& out)
     memcpy(w.data(), b + code + 8, 4 * (size_t)n);
 
     // sample_indexable r#.mask, v#, t#, s#: 3 tokens of opcode, then 2 for each operand.
-    constexpr uint32_t kMov = 54, kNop = 58, kSample = 69, kCustom = 53;
+    constexpr uint32_t kMad = 50, kCustom = 53, kMov = 54, kNop = 58, kSample = 69;
     constexpr size_t kLen = 11, kDest = 3, kTex = 7;
     int dirt = 0, haze = 0;
     for (size_t i = 2; i < n;) {
@@ -57,6 +58,9 @@ bool lens_patch(const void* bytecode, size_t len, std::vector<uint8_t>& out)
             memcpy(&w[i], mov, sizeof(mov));
             for (size_t k = 8; k < kLen; ++k) w[i + k] = kNop | 1u << 24;
         }
+        // The vignette, 1 - 2.4 * strength * r^3: mad r#, -r#, l(2.4), l(1.0).
+        if (op == kMad && l >= 5 && w[i + l - 4] == kScalar && w[i + l - 3] == kVignette && w[i + l - 2] == kScalar && w[i + l - 1] == kOne)
+            w[i + l - 3] = 0;
         i += l;
     }
     if (dirt != 1 || haze != 1) return false;   // not the pass this knows

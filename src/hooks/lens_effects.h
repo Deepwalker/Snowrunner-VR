@@ -17,6 +17,11 @@
 //
 // The 256 pixel shaders of that pass get black for the two textures. What the light does
 // in the world -- the sun, its glow in the sky, bloom, fog -- is not here and stays.
+//
+// THE VIGNETTE is of the same kind: the corners of the screen are darkened, and the same
+// piece of sky is nearer to the corner in one eye than in the other. Measured in frames
+// taken from the headset: up to 1.3 times as bright in one eye as in the other. The 128 of
+// the shaders that have it get 0 for its strength.
 namespace hooks {
 
 // True and `out` filled if this is such a shader and it was rewritten.
