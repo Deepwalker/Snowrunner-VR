@@ -3,6 +3,7 @@
 #include "hooks/resolution_hook.h"
 #include "hooks/input_block.h"
 #include "common/log.h"
+#include "common/vr_gate.h"
 #include "common/crash_log.h"
 #include "common/config.h"
 #include "xr/xr_mirror.h"
@@ -74,6 +75,9 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID)
         }
         hooks::init();
         vrcfg::init();
+        // Is there a runtime and a headset? Answered on its own thread; the
+        // first hook that would change the game waits for it (vr_gate.h).
+        vrgate::start_probe();
         // Strictly after vrcfg::init() (which supplies the spoof size) and
         // strictly before the exe's entry point runs, which is where the
         // window -- and the resolution decision this is meant to unblock --

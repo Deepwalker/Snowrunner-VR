@@ -8,6 +8,7 @@
 #include "hooks/resolution_hook.h"
 #include "hooks/marker_camera.h"
 #include "common/log.h"
+#include "common/vr_gate.h"
 
 #include <dxgi1_6.h>
 
@@ -93,6 +94,9 @@ bool dxgi_proxy_init()
 static void install_hooks_on(void** ppFactory)
 {
     if (!ppFactory || !*ppFactory)
+        return;
+    // No VR: plain forwarding, the factory goes back to the game untouched.
+    if (!vrgate::vr_on())
         return;
     hooks::init();  // idempotent; first call initializes MinHook off the loader lock
     hooks::hook_factory(reinterpret_cast<IDXGIFactory*>(*ppFactory));

@@ -24,6 +24,7 @@
 #include "xr/xr_input.h"
 #include "common/dibr_policy.h"
 #include "common/log.h"
+#include "common/vr_gate.h"
 
 #include <algorithm>
 #include <d3d11.h>
@@ -2169,6 +2170,8 @@ PFN_xrGetD3D11GraphicsRequirementsKHR pfnGetReq = nullptr;
 bool ensure_instance()
 {
     if (g.instance != XR_NULL_HANDLE) return true;
+    // No VR -- and never while the gate probe may still hold its own instance.
+    if (!vrgate::vr_on()) return false;
     // D3D11 always; plus whatever the controller mapping can use and the
     // runtime offers (the HP Reverb G2's controller profile is an extension).
     std::vector<const char*> exts = {XR_KHR_D3D11_ENABLE_EXTENSION_NAME};

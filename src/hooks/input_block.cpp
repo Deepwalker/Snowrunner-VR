@@ -4,6 +4,7 @@
 #include "hooks/pattern_scan.h"
 #include "xr/xr_input.h"
 #include "common/log.h"
+#include "common/vr_gate.h"
 
 #define DIRECTINPUT_VERSION 0x0800
 #include <windows.h>
@@ -164,6 +165,9 @@ DWORD WINAPI Detour_XInputGetState(DWORD userIndex, XINPUT_STATE* state)
     PFN_XInputGetState orig = g_xi[N].orig;
     if (!orig)
         return ERROR_DEVICE_NOT_CONNECTED;
+    // No VR: exactly the call the game made, nothing merged or blocked.
+    if (vrgate::off())
+        return orig(userIndex, state);
 
     if (t_passThrough || t_gameCall || !is_menu_open() || caller_is_self(ret)) {
         ++t_passThrough;
@@ -262,6 +266,8 @@ template <int N>
 DWORD WINAPI Detour_XInputGetCapabilities(DWORD userIndex, DWORD flags, XINPUT_CAPABILITIES* caps)
 {
     PFN_XInputGetCapabilities orig = g_xc[N].orig;
+    if (vrgate::off())
+        return orig ? orig(userIndex, flags, caps) : ERROR_DEVICE_NOT_CONNECTED;
     DWORD r = orig ? orig(userIndex, flags, caps) : ERROR_DEVICE_NOT_CONNECTED;
     // Once the game's own pointer is wrapped this is the wrapper's job, as
     // with the merge above.
@@ -885,6 +891,8 @@ HRESULT WINAPI Detour_DirectInput8Create(HINSTANCE inst, DWORD version, REFIID r
                                          LPVOID* out, LPUNKNOWN outer)
 {
     HRESULT hr = real_DirectInput8Create(inst, version, riid, out, outer);
+    if (!vrgate::vr_on())
+        return hr;
     if (FAILED(hr) || !out || !*out)
         return hr;
 

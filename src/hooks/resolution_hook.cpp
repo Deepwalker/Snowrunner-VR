@@ -5,6 +5,7 @@
 #include "xr/xr_mirror.h"
 #include "common/config.h"
 #include "common/log.h"
+#include "common/vr_gate.h"
 
 #include <windows.h>
 #include <MinHook.h>
@@ -417,6 +418,9 @@ ATOM WINAPI Detour_RegisterClassW(const WNDCLASSW* wc)
     void* ret = _ReturnAddress();
     if (!wc || !wc->lpfnWndProc || !caller_is_exe(ret))
         return real_RegisterClassW(wc);
+    // No VR: the game registers its class exactly as without the mod.
+    if (!vrgate::vr_on())
+        return real_RegisterClassW(wc);
 
     // Reserve the slot BEFORE substituting: a class registered with our proc
     // but no recorded original would route every message to DefWindowProc,
@@ -443,6 +447,9 @@ HWND WINAPI Detour_CreateWindowExW(DWORD exStyle, LPCWSTR cls, LPCWSTR name, DWO
                                    HINSTANCE inst, LPVOID param)
 {
     void* ret = _ReturnAddress();
+    if (caller_is_exe(ret) && !vrgate::vr_on())
+        return real_CreateWindowExW(exStyle, cls, name, style, x, y, w, h,
+                                    parent, menu, inst, param);
 
     // Replace the size the game decided on with ours, before the window is
     // ever created. This is the cleanest injection point available -- the
@@ -700,6 +707,8 @@ BOOL WINAPI Detour_GetMonitorInfoA(HMONITOR mon, LPMONITORINFO mi)
 {
     void* ret = _ReturnAddress();
     const BOOL ok = real_GetMonitorInfoA(mon, mi);
+    if (vrgate::off())
+        return ok;
     if (ok && mi && g_spoofWorkArea.load() && caller_is_exe(ret)) {
         mi->rcWork.right  = mi->rcWork.left + kSpoofedWorkArea;
         mi->rcWork.bottom = mi->rcWork.top + kSpoofedWorkArea;

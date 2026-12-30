@@ -41,6 +41,7 @@ add_library(dxgi_proxy SHARED
     src/common/log.cpp
     src/common/crash_log.cpp
     src/common/config.cpp
+    src/common/vr_gate.cpp
     src/hooks/pattern_scan.cpp
     src/hooks/game_addresses.cpp
     src/hooks/frame_sync.cpp
