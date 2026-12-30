@@ -13,6 +13,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 
 using Microsoft::WRL::ComPtr;
 
@@ -42,6 +43,7 @@ struct Slot {
 };
 struct Table {
     int      milli = 0;            // the bias, in thousandths
+    bool     flat = false;          // for the far trees' slot: their sampler does not tile
     float    bias = 0.0f;
     uint32_t count = 0, biased = 0;
     Slot     slot[kSlots];
@@ -50,7 +52,12 @@ std::atomic<Table*> g_table{nullptr};   // null = pass everything through
 // The same for the ground's own two slots (ground_shader.h). Null = as the game has it.
 std::atomic<Table*> g_groundColour{nullptr}, g_groundRelief{nullptr};
 std::atomic<float>  g_groundColourBias{0.0f}, g_groundReliefBias{0.0f};
-constexpr int kMaxTables = 64;
+// And for the far trees: past some 40 m a tree is a flat picture, drawn by the game's
+// only shaders that read s4 (Billboards.fxs), through a sampler that does not tile. So
+// it is told by its slot, not by its look.
+std::atomic<Table*> g_far{nullptr};
+constexpr UINT  kFarTrees = 4;
+constexpr int kMaxTables = 128;
 Table* g_tables[kMaxTables] = {};
 int    g_tableCount = 0;
 SRWLOCK g_lock = SRWLOCK_INIT;
@@ -71,12 +78,13 @@ bool tiles(D3D11_TEXTURE_ADDRESS_MODE m)
     return m == D3D11_TEXTURE_ADDRESS_WRAP || m == D3D11_TEXTURE_ADDRESS_MIRROR;
 }
 
-bool material_sampler(const D3D11_SAMPLER_DESC& d)
+bool material_sampler(const D3D11_SAMPLER_DESC& d, bool any = false)
 {
     if (D3D11_DECODE_FILTER_REDUCTION(d.Filter) != D3D11_FILTER_REDUCTION_TYPE_STANDARD) return false;
     const bool mips = D3D11_DECODE_IS_ANISOTROPIC_FILTER(d.Filter) ||
                       D3D11_DECODE_MIP_FILTER(d.Filter) == D3D11_FILTER_TYPE_LINEAR;
-    return mips && d.MaxLOD > d.MinLOD && d.MaxLOD > 0.0f && tiles(d.AddressU) && tiles(d.AddressV);
+    return mips && d.MaxLOD > d.MinLOD && d.MaxLOD > 0.0f &&
+           (any || (tiles(d.AddressU) && tiles(d.AddressV)));
 }
 
 // First sight of a sampler: decide, and remember.
@@ -96,7 +104,7 @@ ID3D11SamplerState* learn(Table* t, ID3D11SamplerState* s)
         BYTE tag = 0;
         UINT size = sizeof(tag);
         const bool mine = SUCCEEDED(s->GetPrivateData(kMine, &size, &tag)) && size == sizeof(tag);
-        const bool take = !mine && material_sampler(d);
+        const bool take = !mine && material_sampler(d, t->flat);
         if (take) {
             ComPtr<ID3D11Device> dev;
             s->GetDevice(&dev);
@@ -115,7 +123,7 @@ ID3D11SamplerState* learn(Table* t, ID3D11SamplerState* s)
             VRLOG("texture detail: game sampler filter 0x%02X aniso %u address %d/%d LOD %.1f..%.1f "
                   "bias %.2f -- %s", (unsigned)d.Filter, d.MaxAnisotropy, (int)d.AddressU,
                   (int)d.AddressV, d.MinLOD, d.MaxLOD, d.MipLODBias,
-                  use != s ? "biased" : "left alone");
+                  use == s ? "left alone" : t->flat ? "biased, far trees" : "biased");
         s->AddRef();
         t->slot[i].use = use;
         t->slot[i].key.store(s, std::memory_order_release);
@@ -151,9 +159,12 @@ void STDMETHODCALLTYPE Detour_PSSetSamplers(ID3D11DeviceContext* ctx, UINT first
     // so in a range that reaches over them they are ours to fill -- unless they come
     // filled, which is the mod's own state backup putting everything back: then they
     // go through as they are, not sharpened like the rest.
+    Table* flat = g_far.load(std::memory_order_acquire);
     for (UINT i = 0; i < count; ++i) {
-        const bool ground = first + i == kGroundColour || first + i == kGroundRelief;
-        mine[i] = t && samplers[i] && !ground ? instead_of(t, samplers[i]) : samplers[i];
+        const UINT slot = first + i;
+        const bool own = slot == kGroundColour || slot == kGroundRelief;
+        Table* use = slot == kFarTrees && flat ? flat : t;
+        mine[i] = use && samplers[i] && !own ? instead_of(use, samplers[i]) : samplers[i];
     }
 
     const auto has = [&](UINT slot) { return slot >= first && slot < first + count; };
@@ -177,13 +188,19 @@ void STDMETHODCALLTYPE Detour_PSSetSamplers(ID3D11DeviceContext* ctx, UINT first
     if (shared && !has(kGroundColour) && !has(kGroundRelief)) fn(ctx, kGroundColour, 2, two);
 }
 
-Table* table_for(int milli)
+Table* table_for(int milli, bool flat = false)
 {
     for (int i = 0; i < g_tableCount; ++i)
-        if (g_tables[i]->milli == milli) return g_tables[i];
-    if (g_tableCount == kMaxTables) return g_tables[kMaxTables - 1];
+        if (g_tables[i]->milli == milli && g_tables[i]->flat == flat) return g_tables[i];
+    if (g_tableCount == kMaxTables) {                    // out of new ones: the nearest of its kind
+        Table* best = nullptr;
+        for (Table* t : g_tables)
+            if (t->flat == flat && (!best || std::abs(t->milli - milli) < std::abs(best->milli - milli))) best = t;
+        return best;
+    }
     Table* t = new Table;
     t->milli = milli;
+    t->flat = flat;
     t->bias = (float)milli / 1000.0f;
     return g_tables[g_tableCount++] = t;
 }
@@ -253,6 +270,7 @@ void texture_detail_on_present()
     static int s_milli = 0;
     if (milli == s_milli) return;
     s_milli = milli;
+    g_far.store(milli < 0 ? table_for(milli, true) : nullptr, std::memory_order_release);
     g_table.store(milli < 0 ? table_for(milli) : nullptr, std::memory_order_release);
     VRLOG("texture detail: mip bias %.2f (game %ux%u, shown %ux%u)", milli / 1000.0f, rw, rh,
           ow ? ow : rw, oh ? oh : rh);
