@@ -1,5 +1,6 @@
 #include "hooks/foliage_fade.h"
 #include "hooks/ground_shader.h"   // dxbc_checksum
+#include "hooks/frustum_dirs.h"
 #include "common/log.h"
 
 #include <windows.h>
@@ -35,6 +36,12 @@ HRESULT STDMETHODCALLTYPE Detour_CreateVertexShader(ID3D11Device* dev, const voi
         const bool ok = SUCCEEDED(hr) && *out;
         if (!ok || n == 1 || n == 15)
             VRLOG("foliage: shader %d %s", n, ok ? "fades by distance alone" : "REFUSED -- the game's own is used");
+        if (ok) return hr;
+    }
+    else if (out && frustum_patch(bytecode, len, own)) {
+        const HRESULT hr = real_CreateVertexShader(dev, own.data(), own.size(), linkage, out);
+        const bool ok = SUCCEEDED(hr) && *out;
+        VRLOG("frustum: vertex shader %s", ok ? "goes by the picture's own lean" : "REFUSED -- the game's own is used");
         if (ok) return hr;
     }
     return real_CreateVertexShader(dev, bytecode, len, linkage, out);

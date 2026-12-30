@@ -2,6 +2,7 @@
 #include "hooks/ground_shader.h"
 #include "hooks/tree_shader.h"
 #include "hooks/lens_effects.h"
+#include "hooks/frustum_dirs.h"
 #include "hooks/texture_detail.h"
 #include "common/log.h"
 #include "common/config.h"
@@ -601,6 +602,14 @@ HRESULT STDMETHODCALLTYPE Detour_CreatePixelShader(
         const bool ok = SUCCEEDED(hr) && *out;
         const int n = s_n.fetch_add(1) + 1;
         if (!ok || n <= 8) VRLOG("trees: shader %d %s", n, ok ? "cuts its needles by its own sampler" : "REFUSED -- the game's own is used");
+    }
+    // Passes that work out where a pixel is, told how the picture leans.
+    else if (out && !t_selfRender && frustum_patch(bytecode, len, own)) {
+        hr = real_CreatePixelShader(dev, own.data(), own.size(), linkage, out);
+        static std::atomic<int> s_n{0};
+        const bool ok = SUCCEEDED(hr) && *out;
+        const int n = s_n.fetch_add(1) + 1;
+        VRLOG("frustum: pixel shader %d %s", n, ok ? "goes by the picture's own lean" : "REFUSED -- the game's own is used");
     }
     // What the game draws as if through a camera, left out.
     else if (out && !t_selfRender) {
