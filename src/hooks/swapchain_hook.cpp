@@ -1,3 +1,4 @@
+#include "render/frame_jitter.hpp"
 #include "hooks/swapchain_hook.h"
 #include "hooks/cbuffer_hook.h"
 #include "hooks/viewbuild_hook.h"
@@ -221,6 +222,7 @@ HRESULT STDMETHODCALLTYPE Detour_Present(IDXGISwapChain* sc, UINT sync, UINT fla
     hooks::menu_hook_update();
     xr::mirror_on_present(sc);
     dlss::on_present();
+    framejitter::on_present();
     motionfield::on_present();
     hooks::menu_render_to_desktop(sc);
 

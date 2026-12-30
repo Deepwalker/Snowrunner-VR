@@ -1,3 +1,4 @@
+#include "render/frame_jitter.hpp"
 #include "hooks/viewbuild_hook.h"
 #include "hooks/camera_fov.h"
 #include "hooks/camera_hook.h"
@@ -1624,6 +1625,15 @@ void* detour_projbuild(void* rcx, float fovY, float aspect, float nearZ, float f
                                     offc = true;
                                 }
                             }
+                        }
+
+                        // Under an upscaler, the rest of this render's sub-pixel
+                        // shift -- the game's own is too small and lopsided
+                        // between the eyes (render/frame_jitter.hpp).
+                        float addX = 0.0f, addY = 0.0f;
+                        if (framejitter::offset(xr::current_build(), xr::render_eye(), addX, addY)) {
+                            m[8] += addX;
+                            m[9] += addY;
                         }
 
                         static std::atomic<bool> once{false};

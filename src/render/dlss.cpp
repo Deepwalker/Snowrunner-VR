@@ -1,3 +1,4 @@
+#include "render/frame_jitter.hpp"
 #include "render/dlss.hpp"
 #include "render/d3d11_state.hpp"
 #include "render/fsr.hpp"
@@ -1116,6 +1117,7 @@ bool replace_taa_resolve(ID3D11DeviceContext* ctx, unsigned vertexCount)
     const bool vr = xr::xr_session_running();
     int      eye = 0;
     uint32_t moment = 0;
+    uint32_t build = 0;
     bool     synched = false;
     if (vr) {
         xr::RenderInfo ri;
@@ -1125,6 +1127,7 @@ bool replace_taa_resolve(ID3D11DeviceContext* ctx, unsigned vertexCount)
         }
         eye = ri.eye & 1;
         moment = ri.moment;
+        build = ri.build;
         synched = ri.synched;
     } else {
         moment = ++g.flatCounter;
@@ -1330,6 +1333,7 @@ bool replace_taa_resolve(ID3D11DeviceContext* ctx, unsigned vertexCount)
 
     hooks::set_self_render(wasSelf);
     saved.restore(ctx);
+    if (ok && vr) framejitter::measured(build, eye, jxPx, jyPx, w, h, upscale ? outW : w);
 
     // This render, for the next one -- recorded even if DLSS failed, so the
     // chain of "previous frames" stays true to what the game rendered.
