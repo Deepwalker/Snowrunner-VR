@@ -52,7 +52,10 @@ void CS_MotionVectors(uint3 id : SV_DispatchThreadID)
     if (!(v.x == 1.0 && v.y == 1.0)) {
         const float2 s   = v.xy * 2.007874 - 1.0;
         const float2 dpx = sign(s) * s * s * 256.0;          // current - previous, px
-        const float3 Wy  = unproject(InvVPprevGame, p - dpx, v.z);
+        const bool  cut  = max(abs(s.x), abs(s.y)) >= 0.999;
+        // Cut off at 256 px: it says nothing, and the surface standing still is a
+        // far better guess than where the stump of the vector ends.
+        const float3 Wy  = cut ? W : unproject(InvVPprevGame, p - dpx, v.z);
         motion = float4(W - Wy, 1.0);
         Wz = Wy;
         if (Mode == 1 && HaveY != 0) {
