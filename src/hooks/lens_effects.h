@@ -5,26 +5,31 @@
 
 // THE CAMERA'S LENS, WHICH A HEADSET DOES NOT HAVE.
 //
-// The game's last pass over the picture draws it as if through a camera: blurred spots of
-// dirt on the glass (env_camera_bokeh), the bright parts of the scene mirrored through the
-// middle of the screen, seen through the same dirt, and a white haze over the middle
-// (sfx_flare_vignette). They get strong towards a low sun.
+// The game draws its picture as if through a camera. All of that is laid out by the place
+// on the SCREEN, or made of what is on it. In a headset each eye has a screen of its own,
+// and with an off-centre projection the same place on it is another direction: a bright
+// spot by the right edge dazzles one eye and is somewhere else in the other. And a real
+// eye behind real lenses makes its own glare; the game's on top of it is a veil.
 //
-// All of it is laid out by the place on the SCREEN. In a headset each eye has a screen of
-// its own, and with an off-centre projection the same place on it is another direction. So
-// a bright spot by the right edge dazzles one eye and is somewhere else in the other, and
-// the two never become one picture.
+// Taken out, each by one instruction of the pass that puts it into the picture:
 //
-// The 256 pixel shaders of that pass get black for the two textures. What the light does
-// in the world -- the sun, its glow in the sky, bloom, fog -- is not here and stays.
+//   LastPass   256 shaders. Blurred dirt on the glass (env_camera_bokeh); the bright parts
+//              of the scene mirrored through the middle of the screen, seen through that
+//              dirt; a white haze over the middle (sfx_flare_vignette); the glow of the
+//              sky; film grain; and the vignette. That one darkens the corners, and the
+//              same piece of sky is nearer to the corner in one eye than in the other: in
+//              frames taken from the headset, up to 1.3 times as bright in one eye.
+//   Bloom      16, the tone mapping: a blurred copy of the picture added over the sharp one.
+//   SunShafts  6: rays from the sun, blurred across the screen from the place it has there,
+//              which is another one in each eye, or outside of one of them.
+//   DepthBlur  2: near and far out of focus. An eye does that by itself.
 //
-// THE VIGNETTE is of the same kind: the corners of the screen are darkened, and the same
-// piece of sky is nearer to the corner in one eye than in the other. Measured in frames
-// taken from the headset: up to 1.3 times as bright in one eye as in the other. The 128 of
-// the shaders that have it get 0 for its strength.
+// The sun, the sky, fog, weather and the colours are the world's, and stay.
 namespace hooks {
 
-// True and `out` filled if this is such a shader and it was rewritten.
-bool lens_patch(const void* bytecode, size_t len, std::vector<uint8_t>& out);
+enum class LensPart { None, LastPass, Bloom, SunShafts, DepthBlur };
+
+// What the shader was, with `out` filled, or None and nothing done.
+LensPart lens_patch(const void* bytecode, size_t len, std::vector<uint8_t>& out);
 
 } // namespace hooks

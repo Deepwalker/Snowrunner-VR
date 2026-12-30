@@ -602,13 +602,17 @@ HRESULT STDMETHODCALLTYPE Detour_CreatePixelShader(
         const int n = s_n.fetch_add(1) + 1;
         if (!ok || n <= 8) VRLOG("trees: shader %d %s", n, ok ? "cuts its needles by its own sampler" : "REFUSED -- the game's own is used");
     }
-    // The last pass over the picture, without the camera's lens.
-    else if (out && !t_selfRender && lens_patch(bytecode, len, own)) {
-        hr = real_CreatePixelShader(dev, own.data(), own.size(), linkage, out);
-        static std::atomic<int> s_n{0};
-        const bool ok = SUCCEEDED(hr) && *out;
-        const int n = s_n.fetch_add(1) + 1;
-        if (!ok || n == 1 || n == 256) VRLOG("lens: shader %d %s", n, ok ? "draws no camera lens" : "REFUSED -- the game's own is used");
+    // What the game draws as if through a camera, left out.
+    else if (out && !t_selfRender) {
+        const LensPart part = lens_patch(bytecode, len, own);
+        if (part != LensPart::None) {
+            hr = real_CreatePixelShader(dev, own.data(), own.size(), linkage, out);
+            static const char* const kNames[] = {"", "last pass", "bloom", "sun shafts", "depth blur"};
+            static std::atomic<int> s_n[5]{};
+            const bool ok = SUCCEEDED(hr) && *out;
+            const int n = s_n[(int)part].fetch_add(1) + 1;
+            if (!ok || n == 1 || n == 256) VRLOG("lens: %s, shader %d %s", kNames[(int)part], n, ok ? "draws no camera" : "REFUSED -- the game's own is used");
+        }
     }
     if (FAILED(hr)) hr = real_CreatePixelShader(dev, bytecode, len, linkage, out);
     if (SUCCEEDED(hr) && out && *out) {
