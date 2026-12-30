@@ -61,7 +61,7 @@ void md5_block(uint32_t st[4], const uint8_t* b)
 constexpr GUID kGround = {0x1c0d7a5e, 0x82b1, 0x4f66, {0xa3, 0x5d, 0x19, 0xe4, 0x70, 0x2b, 0xc8, 0x0f}};
 
 std::atomic<float> g_amount{0.0f};     // config is authoritative
-std::atomic<float> g_height{0.16f}, g_far{25.0f}, g_cavity{0.5f}, g_lod{0.0f}, g_steps{16.0f};
+std::atomic<float> g_height{0.16f}, g_far{25.0f}, g_cavity{0.5f}, g_lod{0.0f}, g_steps{16.0f}, g_grain{0.09f};
 ID3D11Buffer* g_volCb = nullptr;       // b13; made once, kept
 
 GroundVolumeCb volume_now()
@@ -253,6 +253,7 @@ void ground_volume_tune(const char* what, float v)
     if (!strcmp(what, "far"))    g_far.store((std::max)(2.0f, (std::min)(200.0f, v)));
     if (!strcmp(what, "cavity")) g_cavity.store((std::max)(0.0f, (std::min)(2.0f, v)));
     if (!strcmp(what, "lod"))    g_lod.store((std::max)(-4.0f, (std::min)(4.0f, v)));
+    if (!strcmp(what, "grain"))  g_grain.store((std::max)(1e-6f, (std::min)(0.5f, v)));
     if (!strcmp(what, "steps"))  g_steps.store((std::max)(2.0f, (std::min)(64.0f, v)));
 }
 

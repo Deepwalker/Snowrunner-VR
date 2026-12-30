@@ -196,7 +196,7 @@ bool ground_add_volume(std::vector<uint32_t>& w, const GroundLayout& lay)
         e.op(MUL, {dst(B, XY), tmp(U, sw(0, 1, 0, 0)), cb(4, 5, sw(2, 3, 2, 2))});   // where we are, in blocks
         e.op(MUL, {dst(M, XY), tmp(G, sw(0, 1, 0, 0)), tmp(G, sw(3, 2, 0, 0))});
         e.op(ADD, {dst(M, X), tmp(M, all(0)), neg(tmp(M, all(1)))});                 // a pixel's area, square metres
-        e.op(MAX, {dst(M, X), mag(tmp(M, all(0))), num(1e-12f)});
+        e.op(MAX, {dst(M, X), mag(tmp(M, all(0))), cb(13, 2, all(0))});
         e.op(LOG, {dst(M, X), tmp(M, all(0))});
         e.op(MAD, {dst(M, X), tmp(M, all(0)), num(0.5f), cb(13, 1, all(2))});
         e.op(MAX, {dst(L, XYZW), tmp(K, kXYZW), num(1e-6f)});
@@ -268,7 +268,7 @@ bool ground_add_volume(std::vector<uint32_t>& w, const GroundLayout& lay)
             out.insert(out.end(), t, t + r.len);
             if (r.op == 104) out.back() = n + count;
             if (r.at + r.len == afterCb)
-                out.insert(out.end(), {89u | 4u << 24, 2u | 1u << 2 | kXYZW << 4 | 8u << 12 | 2u << 20, 13u, 2u});
+                out.insert(out.end(), {89u | 4u << 24, 2u | 1u << 2 | kXYZW << 4 | 8u << 12 | 2u << 20, 13u, 3u});
             continue;
         }
         const size_t head = r.len - 8;

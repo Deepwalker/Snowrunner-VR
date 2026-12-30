@@ -19,6 +19,11 @@
 // and lowered in the hollows. It fades out with distance, where a pixel is larger than
 // what it would show.
 //
+// Only what is wide enough is raised: heights are read no finer than 9 cm. The same 16 cm
+// serve every texture, and asphalt and gravel carry full-height grain a centimetre or two
+// wide -- which stood up as pillars and made a road look like fur. Mud, clods and rocks are
+// larger than that and look as they did.
+//
 // Everything it is told comes through constant buffer 13, which nothing in the game
 // uses. Unbound it reads as zeros, and that is "off".
 namespace hooks {
@@ -29,7 +34,7 @@ struct GroundLayout {        // from the shader's own reflection data
     uint32_t position = 0, normal = 1, mudUv = 2;
 };
 
-// b13. float4 x 2.
+// b13. float4 x 3.
 struct GroundVolumeCb {
     float height = 0.0f;                 // metres from the lowest to the highest; 0 = off
     float level = 0.45f;                 // which height lies on the mesh
@@ -38,6 +43,8 @@ struct GroundVolumeCb {
     float step = 1.0f / 16.0f;
     float lod = 11.0f;                   // log2 of a layer's size, plus the bias
     float grazing = 0.2f;                // the shallowest slope of view followed
+    float grain = 1e-12f;                // square metres: heights are read no finer than this
+    float unused[3] = {};
 };
 
 GroundLayout ground_layout(const uint8_t* dxbc, size_t len);
