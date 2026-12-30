@@ -6,6 +6,7 @@
 #include "hooks/depth_probe.h"
 #include "hooks/ui_hook.h"
 #include "hooks/shader_cull.h"
+#include "hooks/texture_detail.h"
 #include "render/mirror_mask.hpp"
 #include "render/rigid_mask.hpp"
 #include "render/ui_layer.hpp"
@@ -199,10 +200,12 @@ HRESULT STDMETHODCALLTYPE Detour_Present(IDXGISwapChain* sc, UINT sync, UINT fla
     hooks::install_ui_hook(sc);
     // After install_ui_hook: this only supplies the decision, ui_hook owns the
     // draw slots that act on it.
+    hooks::install_texture_detail(sc);
     hooks::install_shader_cull(sc);
     hooks::install_depth_probe(sc);       // DIBR shift phase 0 recon (docs/dibr_shift_plan.md)
     hooks::depth_probe_on_present(sc);
     hooks::shader_cull_on_present();
+    hooks::texture_detail_on_present();
     hooks::viewbuild_on_present();
     hooks::camera_fov_on_present();
     hooks::ui_hook_on_present(sc);

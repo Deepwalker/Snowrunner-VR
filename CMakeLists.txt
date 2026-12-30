@@ -53,6 +53,7 @@ add_library(dxgi_proxy SHARED
     src/hooks/depth_probe.cpp
     src/hooks/ui_hook.cpp
     src/hooks/shader_cull.cpp
+    src/hooks/texture_detail.cpp
     src/hooks/camera_fov.cpp
     src/hooks/marker_camera.cpp
     src/hooks/menu_hook.cpp

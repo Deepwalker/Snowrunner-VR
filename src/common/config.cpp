@@ -8,6 +8,7 @@
 #include "hooks/depth_probe.h"
 #include "hooks/ui_hook.h"
 #include "hooks/shader_cull.h"
+#include "hooks/texture_detail.h"
 #include "hooks/resolution_hook.h"
 #include "render/dlss.hpp"
 #include "hooks/pattern_scan.h"
@@ -327,6 +328,8 @@ constexpr int   kDefaultDlssPreset   = 0;  // dlss::kPresetDefault
 // Takes the softness off the image, short of making it crisp: at 30% the
 // detail is lifted by about the CAS filter's own lowest setting.
 constexpr float kDefaultSharpness    = 0.30f;
+// Off: see hooks/texture_detail.h.
+constexpr float kDefaultTextureDetail = 0.0f;
 constexpr bool  kDefaultWarpEnabled = true;
 // Stale-eye warp source: the top of the ladder, the game's own motion vectors.
 // A frame without any (TAA off) runs the 6-DoF warp, so this is safe on every
@@ -414,6 +417,7 @@ struct Settings {
     int      upQuality          = kDefaultUpQuality;
     int      dlssPreset         = kDefaultDlssPreset;
     float    sharpness          = kDefaultSharpness;
+    float    textureDetail      = kDefaultTextureDetail;
     bool     warpEnabled        = kDefaultWarpEnabled;
     int      warpType           = kDefaultWarpType;
     float    debugEyeCantDeg    = kDefaultDebugEyeCantDeg;
@@ -552,6 +556,10 @@ std::string format_file(const Settings& s)
         "# It lifts detail where the image is soft and holds back at edges that\n"
         "# already have contrast.\n"
         "Sharpness=%.2f\n"
+        "# TextureDetail: 0.00 - 1.00. While an upscaler runs, how far the game's\n"
+        "# textures are sampled sharper to suit the upscaled image: 0 = as the\n"
+        "# game has them, 1 = all the way. Lower it if fine patterns shimmer.\n"
+        "TextureDetail=%.2f\n"
         "# DIBRShift: true, false. Reproject the rendered eye into the other one\n"
         "# using scene depth, instead of leaving that eye to the stale-eye warp\n"
         "# alone. The two compose: the shift lands where it has depth and a\n"
@@ -825,6 +833,7 @@ std::string format_file(const Settings& s)
         dlss::quality_key(s.upQuality),
         dlss::preset_key(s.dlssPreset),
         s.sharpness,
+        s.textureDetail,
         s.dibrShift ? "true" : "false",
         s.horizonLock ? "true" : "false", s.hideHud ? "true" : "false",
         vk_name(s.menuVk).c_str(), gamepad_combo_name(s.menuCombo).c_str(),
@@ -994,6 +1003,12 @@ void init()
         else note_invalid("Sharpness", v);
     }
     if (!kv_find(kv, "Sharpness", v)) anyMissing = true;
+
+    if (kv_find(kv, "TextureDetail", v)) {
+        float f;
+        if (parse_float(v, f) && f >= 0.0f && f <= 1.0f) s.textureDetail = f;
+        else note_invalid("TextureDetail", v);
+    } else anyMissing = true;
 
     if (kv_find(kv, "DIBRShift", v)) {
         if (_stricmp(v.c_str(), "true") == 0 || v == "1")       s.dibrShift = true;
@@ -1292,6 +1307,7 @@ void init()
     dlss::set_method(s.upscaler);
     dlss::set_preset(s.dlssPreset);
     dlss::set_sharpness(s.sharpness);
+    hooks::set_texture_detail(s.textureDetail);
     xr::set_dibr_shift_enabled(s.dibrShift);
     hooks::set_horizon_lock_enabled(s.horizonLock);
     hooks::set_hide_hud_enabled(s.hideHud);
@@ -1385,6 +1401,7 @@ void save()
     s.upQuality       = dlss::quality();
     s.dlssPreset      = dlss::preset();
     s.sharpness       = dlss::sharpness();
+    s.textureDetail   = hooks::texture_detail();
     s.dibrShift       = xr::dibr_shift_enabled();
     s.horizonLock     = hooks::horizon_lock_enabled();
     s.hideHud         = hooks::hide_hud_enabled();

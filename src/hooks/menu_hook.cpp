@@ -4,6 +4,7 @@
 #include "hooks/camera_hook.h"
 #include "hooks/ui_hook.h"
 #include "hooks/shader_cull.h"
+#include "hooks/texture_detail.h"
 #include "hooks/depth_probe.h"
 #include "hooks/cbuffer_hook.h"
 #include "hooks/marker_camera.h"
@@ -1164,6 +1165,21 @@ void draw_upscaling_tab()
             "method Off, on the frame the game's own TAA finished. It lifts\n"
             "detail where the image is soft and holds back at edges that already\n"
             "have contrast, so it adds little shimmer. 0%% is off.");
+
+    // The scene textures' mip bias (hooks/texture_detail.h). Live.
+    if (meth != dlss::kMethodOff) {
+        float detailPct = hooks::texture_detail() * 100.0f;
+        ImGui::SetNextItemWidth(ui_px(230.0f));
+        if (ImGui::SliderFloat("Texture detail", &detailPct, 0.0f, 100.0f, "%.0f%%")) {
+            hooks::set_texture_detail(detailPct / 100.0f);
+            vrcfg::save();
+        }
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip(
+                "Samples the game's textures sharper to suit the upscaled image.\n"
+                "0%% leaves them as the game has them. Lower it if fine\n"
+                "patterns shimmer.");
+    }
 
     if (meth == dlss::kMethodDlss) {
         ImGui::Separator();
