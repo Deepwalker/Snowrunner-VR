@@ -15,6 +15,18 @@ cbuffer Frame : register(b0) {
     float4 CamY;                        // the previous render's camera position
     float2 Size; float2 InvSize;
     float2 JitterPx; uint Mode; uint HaveY;
+    row_major float4x4 VPprevGame;      // InvVPprevGame's inverse
+    float4 OHi; float4 OLo;             // where the world is moved to, for Virt's
+    uint Build; uint3 Pad;
+};
+// The previous camera the velocities were drawn with instead of the game's, if
+// Build says so (render/velocity_pass.hpp).
+cbuffer Virt : register(b1) {
+    row_major float4x4 VirtVP;
+    row_major float4x4 VirtRel;
+    row_major float4x4 VirtInv;
+    float4 VirtOHi; float4 VirtOLo;
+    uint VirtBuild; uint3 VirtPad;
 };
 Texture2D<float4>   Velocity  : register(t0);   // the game's, this render
 Texture2D<float>    Depth     : register(t1);   // the game's R16 device depth
@@ -23,6 +35,10 @@ Texture2D<float>    DepthY    : register(t3);   // the previous render's depth
 RWTexture2D<float2> OutMV     : register(u0);
 RWTexture2D<float>  OutDepth  : register(u1);   // DLSS's depth; the next render's DepthY
 RWTexture2D<float4> OutMotion : register(u2);   // the next render's MotionY
+// Every 16th moving pixel: how many, how many whose vector fits Virt better than
+// the game's previous camera, how many cut off at 256 px, how many found in the
+// render before.
+RWByteAddressBuffer Votes     : register(u3);
 
 float3 unproject(float4x4 inv, float2 px, float d)
 {
@@ -52,10 +68,15 @@ void CS_MotionVectors(uint3 id : SV_DispatchThreadID)
     if (!(v.x == 1.0 && v.y == 1.0)) {
         const float2 s   = v.xy * 2.007874 - 1.0;
         const float2 dpx = sign(s) * s * s * 256.0;          // current - previous, px
+        const bool  own  = VirtBuild == Build && Build != 0;
         const bool  cut  = max(abs(s.x), abs(s.y)) >= 0.999;
+        const float3 off = (VirtOHi.xyz - OHi.xyz) + (VirtOLo.xyz - OLo.xyz);
+        bool chained = false;
         // Cut off at 256 px: it says nothing, and the surface standing still is a
         // far better guess than where the stump of the vector ends.
-        const float3 Wy  = cut ? W : unproject(InvVPprevGame, p - dpx, v.z);
+        float3 Wy = W;
+        if (!cut) Wy = own ? unproject(VirtInv, p - dpx, v.z) + off
+                           : unproject(InvVPprevGame, p - dpx, v.z);
         motion = float4(W - Wy, 1.0);
         // This eye's last render is two back. What happened between those two is
         // looked up below; not found, the surface kept its speed.
@@ -67,8 +88,17 @@ void CS_MotionVectors(uint3 id : SV_DispatchThreadID)
                 const float4 m   = MotionY[qi];
                 const float3 Wq  = unproject(InvVPy, float2(qi) + 0.5, DepthY[qi]);
                 const float  tol = 0.05 * length(Wy - CamY.xyz) + 0.05;
-                if (m.w > 0.5 && distance(Wq, Wy) < tol) Wz = Wy - m.xyz;
+                if (m.w > 0.5 && distance(Wq, Wy) < tol) { Wz = Wy - m.xyz; chained = true; }
             }
+        }
+        if (own && (id.x & 3) == 0 && (id.y & 3) == 0) {
+            const float2 a = to_px(VirtRel, W - off).xy - p;
+            const float2 b = clamp(to_px(VPprevGame, W).xy - p, -256.0, 256.0);
+            uint was;
+            Votes.InterlockedAdd(0, 1, was);
+            if (distance(-dpx, a) < distance(-dpx, b)) Votes.InterlockedAdd(4, 1, was);
+            if (cut)     Votes.InterlockedAdd(8, 1, was);
+            if (chained) Votes.InterlockedAdd(12, 1, was);
         }
     }
     OutMotion[id.xy] = motion;
@@ -87,6 +117,9 @@ struct CbFrame {
     float    size[2], invSize[2];
     float    jitterPx[2];
     uint32_t mode, haveY;
+    float    vpPrevGame[16];
+    float    oHi[4], oLo[4];
+    uint32_t build, pad[3];
 };
 static_assert(sizeof(CbFrame) % 16 == 0, "constant buffer size");
 

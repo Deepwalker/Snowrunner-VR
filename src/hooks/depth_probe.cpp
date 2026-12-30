@@ -1,3 +1,4 @@
+#include "render/velocity_pass.hpp"
 #include "hooks/depth_probe.h"
 #include "hooks/cbuffer_hook.h"
 #include "render/gpu_timer.hpp"
@@ -936,6 +937,7 @@ void STDMETHODCALLTYPE Detour_OMSetRenderTargets(
     const ComPtr<ID3D11Texture2D> previous = swap_bound_depth(ctx, incoming);
 
     if (fn) fn(ctx, n, rtvs, dsv);
+    velocitypass::on_targets(ctx, n, rtvs);
 
     // Transition away from the scene depth == the scene pass just finished.
     if (previous && previous.Get() != incoming)
@@ -965,6 +967,7 @@ void STDMETHODCALLTYPE Detour_OMSetRTAndUAV(
     const ComPtr<ID3D11Texture2D> previous = swap_bound_depth(ctx, incoming);
 
     if (fn) fn(ctx, n, rtvs, dsv, uavStart, numUAVs, uavs, counts);
+    velocitypass::on_targets(ctx, n, rtvs);
 
     if (previous && previous.Get() != incoming)
         capture_if_pass_ended(ctx, previous.Get());

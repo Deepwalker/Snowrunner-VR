@@ -2,8 +2,10 @@
 #include "render/dlss.hpp"
 #include "render/d3d11_state.hpp"
 #include "render/fsr.hpp"
+#include "render/motion_field.hpp"
 #include "render/mat4d.hpp"
 #include "render/mv_shader.hpp"
+#include "render/velocity_pass.hpp"
 #include "render/sharpen.hpp"
 #include "hooks/cbuffer_hook.h"
 #include "hooks/resolution_hook.h"
@@ -169,6 +171,13 @@ struct State {
     UINT texW = 0, texH = 0;
     ComPtr<ID3D11Texture2D>           mv;
     ComPtr<ID3D11UnorderedAccessView> mvUav;
+    // The shader's own count of how the velocities fit (mv_shader.hpp, Votes),
+    // read back a few frames late.
+    ComPtr<ID3D11Buffer>              votes, votesRead;
+    ComPtr<ID3D11UnorderedAccessView> votesUav;
+    int      votesAge = 0;
+    uint64_t voteSum[4] = {};
+    uint32_t votesBad = 0;
     // Two slots, ping-ponged: this render writes one while the previous
     // render's data in the other is read.
     ComPtr<ID3D11Texture2D>           depth[2], motion[2];
@@ -347,7 +356,53 @@ bool compile_cs(ID3D11Device* dev)
     bd.Usage          = D3D11_USAGE_DYNAMIC;
     bd.BindFlags      = D3D11_BIND_CONSTANT_BUFFER;
     bd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
-    return SUCCEEDED(dev->CreateBuffer(&bd, nullptr, &g.cb));
+    if (FAILED(dev->CreateBuffer(&bd, nullptr, &g.cb))) return false;
+    D3D11_BUFFER_DESC vd{};
+    vd.ByteWidth = 16;
+    vd.Usage     = D3D11_USAGE_DEFAULT;
+    vd.BindFlags = D3D11_BIND_UNORDERED_ACCESS;
+    vd.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS;
+    const uint32_t zero[4] = {};
+    const D3D11_SUBRESOURCE_DATA init{zero, 0, 0};
+    D3D11_UNORDERED_ACCESS_VIEW_DESC ud{};
+    ud.Format = DXGI_FORMAT_R32_TYPELESS;
+    ud.ViewDimension = D3D11_UAV_DIMENSION_BUFFER;
+    ud.Buffer.NumElements = 4;
+    ud.Buffer.Flags = D3D11_BUFFER_UAV_FLAG_RAW;
+    if (SUCCEEDED(dev->CreateBuffer(&vd, &init, &g.votes)))
+        dev->CreateUnorderedAccessView(g.votes.Get(), &ud, &g.votesUav);
+    vd.Usage = D3D11_USAGE_STAGING;
+    vd.BindFlags = 0;
+    vd.MiscFlags = 0;
+    vd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    dev->CreateBuffer(&vd, nullptr, &g.votesRead);
+    return true;
+}
+
+// Adds up what the shader counted, and gives the velocity pass up if the game's
+// vectors turn out not to follow the camera they were given.
+void count_votes(ID3D11DeviceContext* ctx)
+{
+    if (!g.votesUav || !g.votesRead) return;
+    ++g.votesAge;
+    if (g.votesAge == 20) {
+        ctx->CopyResource(g.votesRead.Get(), g.votes.Get());
+        const UINT zero[4] = {};
+        ctx->ClearUnorderedAccessViewUint(g.votesUav.Get(), zero);
+    } else if (g.votesAge >= 26) {
+        D3D11_MAPPED_SUBRESOURCE m{};
+        if (FAILED(ctx->Map(g.votesRead.Get(), 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &m)))
+            return;
+        uint32_t v[4];
+        std::memcpy(v, m.pData, sizeof(v));
+        ctx->Unmap(g.votesRead.Get(), 0);
+        g.votesAge = 0;
+        for (int i = 0; i < 4; ++i) g.voteSum[i] += v[i];
+        if (v[0] < 2000) return;
+        g.votesBad = v[1] * 2 < v[0] ? g.votesBad + 1 : 0;
+        if (g.votesBad >= 8)
+            velocitypass::give_up("the game's vectors do not follow the camera they were given");
+    }
 }
 
 bool uav_store_ok(ID3D11Device* dev, DXGI_FORMAT f)
@@ -763,7 +818,7 @@ bool pass_through(ID3D11DeviceContext* ctx, ID3D11Resource* src, ID3D11ShaderRes
 // clip.w -- with the projection = VP * inverse(V). Checked against a capture:
 // -0.1250 / +0.0833 px, exactly the game's own PS_REG_REFLECTIONS_JITTER_PARAMS.
 struct Camera {
-    M4     vpJ, vpU, vpPrevGame;
+    M4     vpJ, vpU, vpPrevGame, view;
     double cam[3];
     double jx, jy;   // NDC
     float  nearZ, farZ, vfov;   // metres, metres, radians -- for FSR 3's depth tests
@@ -776,6 +831,7 @@ bool read_camera(Camera& c, int eye)
     const M4 V = load(view);
     c.vpJ = load(vp);
     c.vpPrevGame = load(vpPrev);
+    c.view = V;
     M4 invV;
     if (!inverse(V, invV)) return false;
     const M4 P = mul(c.vpJ, invV);
@@ -1006,7 +1062,7 @@ bool replace_taa_resolve(ID3D11DeviceContext* ctx, unsigned vertexCount)
     if (!ctx || vertexCount != 3) return false;
     // Off: the game's own TAA draws, and the frame it finishes is what the
     // sharpening works on (image_for_present()).
-    if (selected == kOff) { g.taaThisFrame = true; return false; }
+    if (selected == kOff) { velocitypass::stand_down(); g.taaThisFrame = true; return false; }
 
     // What the game bound for its resolve: t0 colour, t2 depth, t3 velocity.
     ID3D11ShaderResourceView* srvRaw[4] = {};
@@ -1160,24 +1216,33 @@ bool replace_taa_resolve(ID3D11DeviceContext* ctx, unsigned vertexCount)
         c.jitterPx[0] = (float)jxPx; c.jitterPx[1] = (float)jyPx;
         c.mode = (mode == 3) ? 0u : mode;
         c.haveY = (yOk && mode == 1) ? 1u : 0u;
+        store(c.vpPrevGame, relative_to(cam.vpPrevGame, O));
+        for (int i = 0; i < 3; ++i) {
+            c.oHi[i] = (float)O[i];
+            c.oLo[i] = (float)(O[i] - (double)c.oHi[i]);
+        }
+        // The buffer the velocities were drawn with, if they were (velocity_pass.hpp).
+        ID3D11Buffer* const virt = velocitypass::virt_buffer();
+        c.build = virt ? build : 0u;
         D3D11_MAPPED_SUBRESOURCE m{};
         if (SUCCEEDED(ctx->Map(g.cb.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) {
             std::memcpy(m.pData, &c, sizeof(c));
             ctx->Unmap(g.cb.Get(), 0);
         }
         ctx->CSSetShader(g.cs.Get(), nullptr, 0);
-        ID3D11Buffer* cbs = g.cb.Get();
-        ctx->CSSetConstantBuffers(0, 1, &cbs);
+        ID3D11Buffer* cbs[2] = { g.cb.Get(), virt };
+        ctx->CSSetConstantBuffers(0, 2, cbs);
         const int ys = slot ^ 1;
         ID3D11ShaderResourceView* in[4] = { srv[3].Get(), srv[2].Get(),
                                             g.motionSrv[ys].Get(), g.depthSrv[ys].Get() };
         ctx->CSSetShaderResources(0, 4, in);
-        ID3D11UnorderedAccessView* outs[3] = { g.mvUav.Get(), g.depthUav[slot].Get(),
-                                               g.motionUav[slot].Get() };
-        ctx->CSSetUnorderedAccessViews(0, 3, outs, nullptr);
+        ID3D11UnorderedAccessView* outs[4] = { g.mvUav.Get(), g.depthUav[slot].Get(),
+                                               g.motionUav[slot].Get(), g.votesUav.Get() };
+        ctx->CSSetUnorderedAccessViews(0, 4, outs, nullptr);
         ctx->Dispatch((w + 7) / 8, (h + 7) / 8, 1);
-        ID3D11UnorderedAccessView* noUav[3] = {};
-        ctx->CSSetUnorderedAccessViews(0, 3, noUav, nullptr);
+        ID3D11UnorderedAccessView* noUav[4] = {};
+        ctx->CSSetUnorderedAccessViews(0, 4, noUav, nullptr);
+        count_votes(ctx);
         ID3D11ShaderResourceView* noIn[4] = {};
         ctx->CSSetShaderResources(0, 4, noIn);
 
@@ -1275,6 +1340,16 @@ bool replace_taa_resolve(ID3D11DeviceContext* ctx, unsigned vertexCount)
     x.slot = slot;
     x.tick = now;
     g.last = x;
+    // For the next render's velocities -- unless the motion-vector warp is reading
+    // them too: it wants them against the previous image, the other eye's.
+    if (vr && !motionfield::wanted()) {
+        ComPtr<ID3D11Resource> vel;
+        srv[3]->GetResource(&vel);
+        velocitypass::resolved(dev.Get(), vel.Get(), build, eye, moment, synched, cam.view.m,
+                               cam.cam);
+    } else {
+        velocitypass::stand_down();
+    }
     // DLAA: DLSS has seen this render now. Upscaling: once it is evaluated at
     // its Present -- a frame that is never shown never enters an eye's history.
     if (!upscale) g.lastOfEye[eye] = x;
@@ -1513,6 +1588,15 @@ void on_present()
         const bool any = g.frames != g.framesLogged || g.passes;
         const int sharpPct = (int)std::lround(g_sharpness.load() * 100.0f);
         const char* who = running_name(meth, 0);
+        const uint32_t velDraws = velocitypass::take_draws();
+        if (any && g.voteSum[0])
+            VRLOG("velocity pass: %u draws in 10 s from the eye's own camera -- %.1f%% of the "
+                  "moving pixels follow it, %.2f%% still cut off at 256 px, %.1f%% found in the "
+                  "render before", velDraws, 100.0 * g.voteSum[1] / g.voteSum[0],
+                  100.0 * g.voteSum[2] / g.voteSum[0], 100.0 * g.voteSum[3] / g.voteSum[0]);
+        else if (any)
+            VRLOG("velocity pass: %u draws in 10 s, no moving pixels counted", velDraws);
+        for (uint64_t& v : g.voteSum) v = 0;
         if (any && g.passes)
             VRLOG("%s upscaling: %u renders in 10 s, %u upscaled (eye 0 %u, eye 1 %u), %u "
                   "never shown, %u routed to the other eye | vectors: same eye or moment %u, "
