@@ -79,6 +79,7 @@ add_library(dxgi_proxy SHARED
     src/render/velocity_pass.cpp
     src/xr/xr_mirror.cpp
     src/xr/xr_input.cpp
+    src/xr/idle_pump.cpp
     # Dear ImGui (no CMakeLists.txt upstream; compiled directly into this target)
     ${imgui_SOURCE_DIR}/imgui.cpp
     ${imgui_SOURCE_DIR}/imgui_draw.cpp

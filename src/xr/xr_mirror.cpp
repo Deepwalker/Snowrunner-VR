@@ -21,6 +21,7 @@
 #include "render/dlss.hpp"
 #include "render/motion_field.hpp"
 #include "render/motion_overlay.hpp"
+#include "xr/idle_pump.h"
 #include "xr/xr_input.h"
 #include "common/dibr_policy.h"
 #include "common/log.h"
@@ -2471,6 +2472,23 @@ void note_view_validity(const XrViewState& vst)
 
 void end_frame_wait();   // defined with end_frame(), above render_frame()
 
+// HEADSET IDLE: SteamVR under Proton paces a session nobody is looking at to
+// 10 Hz, and the game with it. After this long in SYNCHRONIZED -- starting up
+// passes through it in a few frames -- the frame loop moves to xr/idle_pump and
+// the game runs at its own rate on the monitor until the headset shows again.
+// Wine only: Windows runtimes are left exactly as they were.
+constexpr ULONGLONG kIdleAfterMs = 1000;
+ULONGLONG g_stateSince = 0;
+bool headset_idle()
+{
+    return running_under_wine() && g.running && g.state == XR_SESSION_STATE_SYNCHRONIZED &&
+           GetTickCount64() - g_stateSince > kIdleAfterMs;
+}
+
+// A session that is showing frames: not one parked on the idle pump, whose
+// layers (the UI plane among them) would go nowhere.
+bool session_live() { return g.running && !xrpump::active(); }
+
 void poll_events()
 {
     XrEventDataBuffer ev{XR_TYPE_EVENT_DATA_BUFFER};
@@ -2481,8 +2499,9 @@ void poll_events()
     // the drain early and leaves the rest of the queue -- further state
     // changes, reference-space changes -- unread. Exactly what piles up when
     // focus is lost to the desktop and later regained.
+    // What the idle pump read while it had the session comes first.
     while (ev = XrEventDataBuffer{XR_TYPE_EVENT_DATA_BUFFER},
-           xrPollEvent(g.instance, &ev) == XR_SUCCESS) {
+           xrpump::next_event(ev) || xrPollEvent(g.instance, &ev) == XR_SUCCESS) {
         if (ev.type == XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED) {
             auto* s = reinterpret_cast<XrEventDataSessionStateChanged*>(&ev);
             // Every transition, not just the fatal one. Leaving VR and coming
@@ -2490,6 +2509,7 @@ void poll_events()
             // tell afterwards which of them happened.
             VRLOG("xr: session state %d -> %d", (int)g.state, (int)s->state);
             g.state = s->state;
+            g_stateSince = GetTickCount64();
             if (s->state == XR_SESSION_STATE_READY) {
                 XrSessionBeginInfo bi{XR_TYPE_SESSION_BEGIN_INFO};
                 bi.primaryViewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
@@ -6972,7 +6992,7 @@ AppliedEye applied_eye()
 
 bool synched_sequential_active() { return synched_active(); }
 
-bool xr_session_running() { return !g_failed && g.running; }
+bool xr_session_running() { return !g_failed && session_live(); }
 
 bool render_in_progress(RenderInfo& out)
 {
@@ -7089,7 +7109,7 @@ constexpr float kUiCameraMatchTolM = 1.0f;
 // the UI of both (build_ui_quad_layer takes every frame's).
 bool ui_plane_in_camera(const float eye[3], const float fwd[3], UiPlaneInCamera& out)
 {
-    if (g_failed || !g.running || flat_screen_active()) return false;
+    if (g_failed || !session_live() || flat_screen_active()) return false;
     const float w = g_uiQuadWidthM.load(), h = g_uiQuadHeightM.load();
     if (!(w > 1.0e-3f) || !(h > 1.0e-3f)) return false;
 
@@ -7331,7 +7351,7 @@ void set_vertical_recenter(float radians)
 // you always did", never "no UI".
 bool ui_plane_wanted()
 {
-    if (g_failed || !g.running) return false;          // no session to submit a layer to
+    if (g_failed || !session_live()) return false;     // no session to submit a layer to
     if (g_uiPlaneFailed.load()) return false;          // its swapchain would not create
     if (!g.uiCopyPs) return false;                     // nothing to copy it with
     if (hooks::hide_hud_enabled()) return false;       // hiding the HUD still hides it
@@ -7981,8 +8001,29 @@ void mirror_on_present(IDXGISwapChain* swapchain)
     // Waited for HERE, ahead of poll_events() as well as render_frame(), so no
     // call on the session -- an xrEndSession included -- ever overlaps it.
     end_frame_wait();
+    if (xrpump::active()) {
+        if (!xrpump::finished()) {
+            // Not one call on the session from here: any of them could wait for
+            // the pump's 100 ms frame.
+            xrinput::poll(g.session, false);
+            hooks::set_frame_freeze(false);
+            aer_only_present(swapchain);
+            return;
+        }
+        xrpump::stop();
+        g_ssReset.store(true);
+        VRLOG("headset idle: over -- the game drives the session again");
+    }
     follow_game_frame();
     poll_events();
+    if (headset_idle() && xrpump::start(g.instance, g.session)) {
+        VRLOG("headset idle: not worn or not connected -- its frame loop runs on its own "
+              "thread, the game at full rate on the monitor");
+        xrinput::poll(g.session, false);
+        hooks::set_frame_freeze(false);
+        aer_only_present(swapchain);
+        return;
+    }
     // Every Present, running or not: an unfocused session publishes a neutral
     // pad, so a button held when the headset came off is not held forever.
     xrinput::poll(g.session, g.running && g.state == XR_SESSION_STATE_FOCUSED);
@@ -8024,6 +8065,7 @@ void shutdown_xr()
     if (g.instance == XR_NULL_HANDLE) return;
 
     end_frame_wait();
+    xrpump::stop();
     g.running = false;
     g_failed = true;
 
