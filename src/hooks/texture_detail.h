@@ -38,4 +38,12 @@ void  set_texture_detail(float amount);
 bool ground_samplers_ready();
 void set_ground_bias(float colour, float relief);
 
+// TREES, 0 (no finer than the rest) - 1, on top of the texture detail above; the
+// Upscaling tab's "Tree detail". Near ones: the cut-out of their needles, on a slot
+// of its own (tree_shader.h). Far ones: past some 40 m a tree is a flat picture,
+// drawn by the game's only shaders that read s4, a sampler that does not tile -- so
+// it is told by its slot, and gets the texture detail with the rest. Live.
+float tree_detail();
+void  set_tree_detail(float amount);
+
 } // namespace hooks

@@ -1196,6 +1196,20 @@ void draw_upscaling_tab()
                 "instead of being painted on it. 0%% is the game's flat ground.");
     }
 
+    // Trees (hooks/texture_detail.h). Live, with or without an upscaler.
+    {
+        float treePct = hooks::tree_detail() * 100.0f;
+        ImGui::SetNextItemWidth(ui_px(230.0f));
+        if (ImGui::SliderFloat("Tree detail", &treePct, 0.0f, 100.0f, "%.0f%%")) {
+            hooks::set_tree_detail(treePct / 100.0f);
+            vrcfg::save();
+        }
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip(
+                "Needles and leaves are cut out finer, so crowns are made of needles\n"
+                "and not of blots. Lower it if trees shimmer. 0%% is the game's own.");
+    }
+
     if (meth == dlss::kMethodDlss) {
         ImGui::Separator();
         ImGui::TextWrapped(

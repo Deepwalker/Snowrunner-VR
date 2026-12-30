@@ -1,5 +1,6 @@
 #include "hooks/shader_cull.h"
 #include "hooks/ground_shader.h"
+#include "hooks/tree_shader.h"
 #include "hooks/texture_detail.h"
 #include "common/log.h"
 #include "common/config.h"
@@ -591,6 +592,14 @@ HRESULT STDMETHODCALLTYPE Detour_CreatePixelShader(
         const int n = s_n.fetch_add(1) + 1, v = s_deep.fetch_add(deep ? 1 : 0) + (deep ? 1 : 0);
         if (!ok || n == 1 || n == 100 || n == 1000 || (deep && v == 1))
             VRLOG("ground: shader %d %s; %d with volume", n, ok ? "has its own samplers" : "REFUSED -- the game's own is used", v);
+    }
+    // The pass that cuts trees' needles out, given a sampler of its own.
+    else if (out && !t_selfRender && ground_samplers_ready() && tree_patch(bytecode, len, own)) {
+        hr = real_CreatePixelShader(dev, own.data(), own.size(), linkage, out);
+        static std::atomic<int> s_n{0};
+        const bool ok = SUCCEEDED(hr) && *out;
+        const int n = s_n.fetch_add(1) + 1;
+        if (!ok || n <= 8) VRLOG("trees: shader %d %s", n, ok ? "cuts its needles by its own sampler" : "REFUSED -- the game's own is used");
     }
     if (FAILED(hr)) hr = real_CreatePixelShader(dev, bytecode, len, linkage, out);
     if (SUCCEEDED(hr) && out && *out) {

@@ -1,5 +1,6 @@
 #include "hooks/texture_detail.h"
 #include "hooks/ground_shader.h"
+#include "hooks/tree_shader.h"
 #include "render/dlss.hpp"
 #include "xr/xr_mirror.h"
 #include "common/log.h"
@@ -52,11 +53,11 @@ std::atomic<Table*> g_table{nullptr};   // null = pass everything through
 // The same for the ground's own two slots (ground_shader.h). Null = as the game has it.
 std::atomic<Table*> g_groundColour{nullptr}, g_groundRelief{nullptr};
 std::atomic<float>  g_groundColourBias{0.0f}, g_groundReliefBias{0.0f};
-// And for the far trees: past some 40 m a tree is a flat picture, drawn by the game's
-// only shaders that read s4 (Billboards.fxs), through a sampler that does not tile. So
-// it is told by its slot, not by its look.
-std::atomic<Table*> g_far{nullptr};
-constexpr UINT  kFarTrees = 4;
+// And for the trees: what their needles are cut out by, and the far ones' pictures.
+std::atomic<Table*> g_leaf{nullptr}, g_far{nullptr};
+std::atomic<float>  g_trees{0.0f};   // config is authoritative
+constexpr float kLeafMost = -1.8f, kFarMost = -0.9f;   // at 1; measured, see tree_shader.h
+constexpr UINT  kFarTrees = 4;                         // s4: Billboards.fxs and nothing else
 constexpr int kMaxTables = 128;
 Table* g_tables[kMaxTables] = {};
 int    g_tableCount = 0;
@@ -162,7 +163,7 @@ void STDMETHODCALLTYPE Detour_PSSetSamplers(ID3D11DeviceContext* ctx, UINT first
     Table* flat = g_far.load(std::memory_order_acquire);
     for (UINT i = 0; i < count; ++i) {
         const UINT slot = first + i;
-        const bool own = slot == kGroundColour || slot == kGroundRelief;
+        const bool own = slot == kGroundColour || slot == kGroundRelief || slot == kLeafCut;
         Table* use = slot == kFarTrees && flat ? flat : t;
         mine[i] = use && samplers[i] && !own ? instead_of(use, samplers[i]) : samplers[i];
     }
@@ -183,9 +184,22 @@ void STDMETHODCALLTYPE Detour_PSSetSamplers(ID3D11DeviceContext* ctx, UINT first
     for (UINT i = 0; i < 2; ++i)
         if (two[i] && has(kGroundColour + i) && !samplers[kGroundColour + i - first])
             mine[kGroundColour + i - first] = two[i];
+    // The needles' slot follows the game's s5 the same way.
+    ID3D11SamplerState* needles = has(kLeafShared) ? samplers[kLeafShared - first] : nullptr;
+    ID3D11SamplerState* cut = nullptr;
+    if (needles) {
+        Table* l = g_leaf.load(std::memory_order_acquire);
+        cut = l ? instead_of(l, needles) : mine[kLeafShared - first];
+    } else if (has(kLeafCut) && !samplers[kLeafCut - first]) {
+        ctx->PSGetSamplers(kLeafCut, 1, &cut);
+        if (cut) cut->Release();   // the context still holds it
+    }
+    if (cut && has(kLeafCut) && !samplers[kLeafCut - first]) mine[kLeafCut - first] = cut;
+
     fn(ctx, first, count, mine);
     if (shared) ground_bind(ctx);
     if (shared && !has(kGroundColour) && !has(kGroundRelief)) fn(ctx, kGroundColour, 2, two);
+    if (needles && !has(kLeafCut)) fn(ctx, kLeafCut, 1, &cut);
 }
 
 Table* table_for(int milli, bool flat = false)
@@ -266,11 +280,24 @@ void texture_detail_on_present()
         const float ratio = (xr::upscale_canvas(ow, oh) && ow) ? (float)rw / (float)ow : 1.0f;
         bias = std::log2((std::min)(1.0f, ratio)) * g_amount.load(std::memory_order_relaxed);
     }
+    {
+        // The trees': the bias of everything else, and more.
+        const float a = xr::xr_session_running() ? g_trees.load(std::memory_order_relaxed) : 0.0f;
+        const int l = (int)std::lround((bias + kLeafMost * a) * 20.0f) * 50;
+        const int f = (int)std::lround((bias + kFarMost * a) * 20.0f) * 50;
+        static int s_l = 0, s_f = 0;
+        if (l != s_l || f != s_f) {
+            s_l = l; s_f = f;
+            g_leaf.store(l < 0 ? table_for(l) : nullptr, std::memory_order_release);
+            g_far.store(f < 0 ? table_for(f, true) : nullptr, std::memory_order_release);
+            VRLOG("texture detail: trees %.0f%%: needles cut at mip bias %.2f, far trees %.2f", a * 100.0f,
+                  l / 1000.0f, f / 1000.0f);
+        }
+    }
     const int milli = (int)std::lround(bias * 20.0f) * 50;   // steps of 0.05
     static int s_milli = 0;
     if (milli == s_milli) return;
     s_milli = milli;
-    g_far.store(milli < 0 ? table_for(milli, true) : nullptr, std::memory_order_release);
     g_table.store(milli < 0 ? table_for(milli) : nullptr, std::memory_order_release);
     VRLOG("texture detail: mip bias %.2f (game %ux%u, shown %ux%u)", milli / 1000.0f, rw, rh,
           ow ? ow : rw, oh ? oh : rh);
@@ -280,6 +307,12 @@ float texture_detail() { return g_amount.load(); }
 void  set_texture_detail(float amount)
 {
     g_amount.store((std::max)(0.0f, (std::min)(1.0f, amount)));
+}
+
+float tree_detail() { return g_trees.load(); }
+void  set_tree_detail(float amount)
+{
+    g_trees.store((std::max)(0.0f, (std::min)(1.0f, amount)));
 }
 
 } // namespace hooks

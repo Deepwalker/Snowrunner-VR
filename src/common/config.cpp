@@ -333,6 +333,8 @@ constexpr float kDefaultSharpness    = 0.30f;
 constexpr float kDefaultTextureDetail = 0.0f;
 // Off: see hooks/ground_volume.h.
 constexpr float kDefaultGroundVolume = 0.0f;
+// Off: see hooks/texture_detail.h.
+constexpr float kDefaultTreeDetail = 0.0f;
 constexpr bool  kDefaultWarpEnabled = true;
 // Stale-eye warp source: the top of the ladder, the game's own motion vectors.
 // A frame without any (TAA off) runs the 6-DoF warp, so this is safe on every
@@ -422,6 +424,7 @@ struct Settings {
     float    sharpness          = kDefaultSharpness;
     float    textureDetail      = kDefaultTextureDetail;
     float    groundVolume       = kDefaultGroundVolume;
+    float    treeDetail         = kDefaultTreeDetail;
     bool     warpEnabled        = kDefaultWarpEnabled;
     int      warpType           = kDefaultWarpType;
     float    debugEyeCantDeg    = kDefaultDebugEyeCantDeg;
@@ -567,6 +570,9 @@ std::string format_file(const Settings& s)
         "# GroundVolume: 0.00 - 1.00. Stones, clods and ruts near the truck stand out\n"
         "# of the ground instead of being painted on it. 0 = flat, as the game has it.\n"
         "GroundVolume=%.2f\n"
+        "# TreeDetail: 0.00 - 1.00. Needles and leaves are cut out finer, so crowns are\n"
+        "# made of needles and not of blots. 0 = as the game has it. Lower it if they shimmer.\n"
+        "TreeDetail=%.2f\n"
         "# DIBRShift: true, false. Reproject the rendered eye into the other one\n"
         "# using scene depth, instead of leaving that eye to the stale-eye warp\n"
         "# alone. The two compose: the shift lands where it has depth and a\n"
@@ -842,6 +848,7 @@ std::string format_file(const Settings& s)
         s.sharpness,
         s.textureDetail,
         s.groundVolume,
+        s.treeDetail,
         s.dibrShift ? "true" : "false",
         s.horizonLock ? "true" : "false", s.hideHud ? "true" : "false",
         vk_name(s.menuVk).c_str(), gamepad_combo_name(s.menuCombo).c_str(),
@@ -1022,6 +1029,12 @@ void init()
         float f;
         if (parse_float(v, f) && f >= 0.0f && f <= 1.0f) s.groundVolume = f;
         else note_invalid("GroundVolume", v);
+    } else anyMissing = true;
+
+    if (kv_find(kv, "TreeDetail", v)) {
+        float f;
+        if (parse_float(v, f) && f >= 0.0f && f <= 1.0f) s.treeDetail = f;
+        else note_invalid("TreeDetail", v);
     } else anyMissing = true;
 
     if (kv_find(kv, "DIBRShift", v)) {
@@ -1323,6 +1336,7 @@ void init()
     dlss::set_sharpness(s.sharpness);
     hooks::set_texture_detail(s.textureDetail);
     hooks::set_ground_volume(s.groundVolume);
+    hooks::set_tree_detail(s.treeDetail);
     xr::set_dibr_shift_enabled(s.dibrShift);
     hooks::set_horizon_lock_enabled(s.horizonLock);
     hooks::set_hide_hud_enabled(s.hideHud);
@@ -1418,6 +1432,7 @@ void save()
     s.sharpness       = dlss::sharpness();
     s.textureDetail   = hooks::texture_detail();
     s.groundVolume    = hooks::ground_volume();
+    s.treeDetail      = hooks::tree_detail();
     s.dibrShift       = xr::dibr_shift_enabled();
     s.horizonLock     = hooks::horizon_lock_enabled();
     s.hideHud         = hooks::hide_hud_enabled();
