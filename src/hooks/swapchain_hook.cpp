@@ -9,6 +9,7 @@
 #include "hooks/ui_hook.h"
 #include "hooks/shader_cull.h"
 #include "hooks/texture_detail.h"
+#include "hooks/foliage_fade.h"
 #include "render/mirror_mask.hpp"
 #include "render/rigid_mask.hpp"
 #include "render/ui_layer.hpp"
@@ -203,6 +204,7 @@ HRESULT STDMETHODCALLTYPE Detour_Present(IDXGISwapChain* sc, UINT sync, UINT fla
     // After install_ui_hook: this only supplies the decision, ui_hook owns the
     // draw slots that act on it.
     hooks::install_texture_detail(sc);
+    hooks::install_foliage_fade(sc);
     hooks::install_shader_cull(sc);
     hooks::install_depth_probe(sc);       // DIBR shift phase 0 recon (docs/dibr_shift_plan.md)
     hooks::depth_probe_on_present(sc);
@@ -438,6 +440,7 @@ HRESULT STDMETHODCALLTYPE Detour_CreateSwapChain(
         // no recorded bytecode hash, so it can be culled for a session but
         // never saved to the config file.
         hooks::install_texture_detail(*out);   // first: the ground's shaders lean on it
+        hooks::install_foliage_fade(*out);
         hooks::install_shader_cull(*out);
         hooks::install_depth_probe(*out);
     }
@@ -470,6 +473,7 @@ HRESULT STDMETHODCALLTYPE Detour_CreateSCForHwnd(
         hooks::install_cbuffer_hook(*ppsc);
         hooks::install_ui_hook(*ppsc);
         hooks::install_texture_detail(*ppsc);
+        hooks::install_foliage_fade(*ppsc);
         hooks::install_shader_cull(*ppsc);   // see Detour_CreateSwapChain
         hooks::install_depth_probe(*ppsc);
     }
