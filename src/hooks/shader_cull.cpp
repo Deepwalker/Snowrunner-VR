@@ -3,6 +3,7 @@
 #include "hooks/tree_shader.h"
 #include "hooks/lens_effects.h"
 #include "hooks/frustum_dirs.h"
+#include "render/low_fog.hpp"
 #include "hooks/texture_detail.h"
 #include "common/log.h"
 #include "common/config.h"
@@ -513,58 +514,6 @@ thread_local bool t_cull = false;
 thread_local bool t_selfRender = false;
 thread_local bool t_taa  = false;   // the bound PS is the game's TAA resolve
 
-// THE DEPTH FOR THE LOW FOG (frustum_dirs.h). Its pass is not given any; the one after it,
-// which lays the fog over the scene, has it in t80. It is the same texture every time, so the
-// view it had last is put there for the fog's own pass. Both passes are drawn once an eye.
-constexpr UINT kDepthSlot = 80;
-std::atomic<void*> g_lowFog[4] = {}, g_fogOverlay[4] = {};
-thread_local bool  t_overlay = false;          // the bound PS is the overlay
-std::mutex         g_fogDepthLock;
-ComPtr<ID3D11ShaderResourceView> g_fogDepth;
-
-bool one_of(const std::atomic<void*>* list, const void* ps)
-{
-    for (int i = 0; i < 4; ++i)
-        if (list[i].load(std::memory_order_relaxed) == ps) return true;
-    return false;
-}
-
-void remember(std::atomic<void*>* list, void* ps, bool yes)     // an address may come back as another shader
-{
-    for (int i = 0; i < 4; ++i)
-        if (list[i].load(std::memory_order_relaxed) == ps) { if (!yes) list[i].store(nullptr); return; }
-    for (int i = 0; yes && i < 4; ++i) {
-        void* none = nullptr;
-        if (list[i].compare_exchange_strong(none, ps)) return;
-    }
-}
-
-void fog_depth(ID3D11DeviceContext* ctx, ID3D11PixelShader* ps)
-{
-    if (t_overlay) {                            // it has been drawn: this is the depth it had
-        t_overlay = false;
-        ComPtr<ID3D11ShaderResourceView> v;
-        ctx->PSGetShaderResources(kDepthSlot, 1, &v);
-        std::lock_guard<std::mutex> l(g_fogDepthLock);
-        if (v && v != g_fogDepth) g_fogDepth = v;
-    }
-    if (!ps || t_selfRender) return;
-    if (one_of(g_fogOverlay, ps)) t_overlay = true;
-    if (!one_of(g_lowFog, ps)) return;
-    ComPtr<ID3D11ShaderResourceView> v, had;
-    ctx->PSGetShaderResources(kDepthSlot, 1, &v);
-    const bool own = v != nullptr;
-    if (!own) {
-        { std::lock_guard<std::mutex> l(g_fogDepthLock); had = g_fogDepth; }
-        if (had) { ctx->PSSetShaderResources(kDepthSlot, 1, had.GetAddressOf()); ctx->PSGetShaderResources(kDepthSlot, 1, &v); }
-    }
-    static std::atomic<int> s_last{-1};
-    const int now = own ? 1 : v ? 2 : had ? 3 : 0;
-    if (s_last.exchange(now) != now)
-        VRLOG("low fog: %s", now == 1 ? "stops at the scene, the depth was there" : now == 2 ? "stops at the scene, the depth is lent"
-                           : now == 3 ? "the depth is being drawn to -- the walk goes through the scene" : "no depth yet");
-}
-
 // THE GAME'S TAA RESOLVE, by what it reads rather than by its hash: its
 // bytecode's reflection data names the velocity texture it samples, and a
 // name survives the recompile a game patch would bring where a hash does not.
@@ -638,7 +587,7 @@ HRESULT STDMETHODCALLTYPE Detour_CreatePixelShader(
     // game's bytecode, so the hash stays the one the config knows.
     HRESULT hr = E_FAIL;
     std::vector<uint8_t> own;
-    bool deep = false, lowFog = false;
+    bool deep = false;
     if (out && !t_selfRender && ground_samplers_ready() && ground_patch(bytecode, len, own, &deep)) {
         hr = real_CreatePixelShader(dev, own.data(), own.size(), linkage, out);
         const bool ok = SUCCEEDED(hr) && *out;
@@ -657,11 +606,10 @@ HRESULT STDMETHODCALLTYPE Detour_CreatePixelShader(
         if (!ok || n <= 8) VRLOG("trees: shader %d %s", n, ok ? "cuts its needles by its own sampler" : "REFUSED -- the game's own is used");
     }
     // Passes that work out where a pixel is, told how the picture leans.
-    else if (out && !t_selfRender && frustum_patch(bytecode, len, own, &lowFog)) {
+    else if (out && !t_selfRender && frustum_patch(bytecode, len, own)) {
         hr = real_CreatePixelShader(dev, own.data(), own.size(), linkage, out);
         static std::atomic<int> s_n{0};
         const bool ok = SUCCEEDED(hr) && *out;
-        lowFog = lowFog && ok;
         const int n = s_n.fetch_add(1) + 1;
         VRLOG("frustum: pixel shader %d %s", n, ok ? "goes by the picture's own lean" : "REFUSED -- the game's own is used");
     }
@@ -679,8 +627,7 @@ HRESULT STDMETHODCALLTYPE Detour_CreatePixelShader(
     }
     if (FAILED(hr)) hr = real_CreatePixelShader(dev, bytecode, len, linkage, out);
     if (SUCCEEDED(hr) && out && *out) {
-        remember(g_lowFog, *out, lowFog);
-        remember(g_fogOverlay, *out, !t_selfRender && fog_overlay(bytecode, len));
+        lowfog::created(dev, *out, t_selfRender ? lowfog::Pass::None : lowfog::pass_of(bytecode, len));
         if (Slot* s = claim_slot((void*)*out)) {
             // A NEW SHADER, WHATEVER THE TABLE SAYS. An address already in it
             // belonged to a shader that has since been freed -- D3D hands the
@@ -715,10 +662,10 @@ void STDMETHODCALLTYPE Detour_PSSetShader(
     ID3D11ClassInstance* const* insts, UINT numInsts)
 {
     note_ps_bound(ps);
+    if (!t_selfRender) lowfog::bound(ps);
     PFN_PSSetShader fn = (is_imm(ctx) && real_PSSetShader_imm) ? real_PSSetShader_imm
                        : (real_PSSetShader_def ? real_PSSetShader_def : real_PSSetShader_imm);
     if (fn) fn(ctx, ps, insts, numInsts);
-    fog_depth(ctx, ps);
 }
 
 } // namespace
@@ -757,7 +704,7 @@ bool cull_current_draw(unsigned elemCount)
     return true;
 }
 
-void note_ps_state_lost() { t_idx = -1; t_cull = false; t_taa = false; }
+void note_ps_state_lost() { t_idx = -1; t_cull = false; t_taa = false; lowfog::bound(nullptr); }
 
 bool current_draw_is_taa_resolve() { return t_taa; }
 

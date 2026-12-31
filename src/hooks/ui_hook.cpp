@@ -2,6 +2,7 @@
 #include "hooks/ui_hook.h"
 #include "hooks/ground_shader.h"
 #include "hooks/cbuffer_hook.h"
+#include "render/low_fog.hpp"
 #include "hooks/shader_cull.h"
 #include "render/mirror_mask.hpp"
 #include "render/rigid_mask.hpp"
@@ -23,6 +24,7 @@
 #include <cstring>
 #include <cmath>
 #include <cstdint>
+#include <type_traits>
 
 #include <MinHook.h>
 
@@ -456,6 +458,15 @@ void capture_glass_depth(ID3D11DeviceContext* ctx, DrawFn&& draw)
     smudgelayer::end_depth_capture(ctx, saved);
 }
 
+// The low fog: its first pass is left out, and its second is drawn with a shader of the
+// mod's own (render/low_fog.hpp).
+template <typename DrawFn>
+bool redirect_if_low_fog(ID3D11DeviceContext* ctx, DrawFn&& draw)
+{
+    using Fn = std::remove_reference_t<DrawFn>;
+    return lowfog::replace_draw(ctx, [](void* f) { (*static_cast<Fn*>(f))(); }, &draw);
+}
+
 void STDMETHODCALLTYPE Detour_DrawIndexed(ID3D11DeviceContext* ctx, UINT ic, UINT sil, INT bvl)
 {
     note_deferred_draw(ctx);
@@ -472,6 +483,7 @@ void STDMETHODCALLTYPE Detour_DrawIndexed(ID3D11DeviceContext* ctx, UINT ic, UIN
     mark_if_rigid(ctx, call);
     velocitypass::before_draw(ctx);
     ground_before_draw(ctx);
+    if (redirect_if_low_fog(ctx, call)) return;
     call();
 }
 void STDMETHODCALLTYPE Detour_Draw(ID3D11DeviceContext* ctx, UINT vc, UINT sv)
@@ -500,6 +512,7 @@ void STDMETHODCALLTYPE Detour_Draw(ID3D11DeviceContext* ctx, UINT vc, UINT sv)
     mark_if_rigid(ctx, call);
     velocitypass::before_draw(ctx);
     ground_before_draw(ctx);
+    if (redirect_if_low_fog(ctx, call)) return;
     call();
 }
 void STDMETHODCALLTYPE Detour_DrawIndexedInstanced(ID3D11DeviceContext* ctx, UINT ipi, UINT ic, UINT sil, INT bvl, UINT sii)
@@ -518,6 +531,7 @@ void STDMETHODCALLTYPE Detour_DrawIndexedInstanced(ID3D11DeviceContext* ctx, UIN
     mark_if_rigid(ctx, call);
     velocitypass::before_draw(ctx);
     ground_before_draw(ctx);
+    if (redirect_if_low_fog(ctx, call)) return;
     call();
 }
 void STDMETHODCALLTYPE Detour_DrawInstanced(ID3D11DeviceContext* ctx, UINT vpi, UINT ic, UINT sv, UINT siv)
@@ -536,6 +550,7 @@ void STDMETHODCALLTYPE Detour_DrawInstanced(ID3D11DeviceContext* ctx, UINT vpi, 
     mark_if_rigid(ctx, call);
     velocitypass::before_draw(ctx);
     ground_before_draw(ctx);
+    if (redirect_if_low_fog(ctx, call)) return;
     call();
 }
 
